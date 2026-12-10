@@ -1,0 +1,2786 @@
+basePath: /
+definitions:
+  handler.ConfirmExpenseItem:
+    properties:
+      cost_price:
+        type: number
+      name:
+        type: string
+      product_id:
+        type: integer
+      qty:
+        type: integer
+      sku:
+        type: string
+    type: object
+  handler.ConfirmExpenseRequest:
+    properties:
+      category_id:
+        type: integer
+      description:
+        type: string
+      items:
+        items:
+          $ref: '#/definitions/handler.ConfirmExpenseItem'
+        type: array
+      warehouse_id:
+        type: integer
+    type: object
+  model.COAItem:
+    properties:
+      code:
+        example: "1000"
+        type: string
+      id:
+        example: 1
+        type: integer
+      is_active:
+        example: true
+        type: boolean
+      name:
+        example: Kas
+        type: string
+      normal_balance:
+        example: debit
+        type: string
+      type:
+        example: asset
+        type: string
+    type: object
+  model.COAListResponse:
+    properties:
+      data:
+        items:
+          $ref: '#/definitions/model.COAItem'
+        type: array
+    type: object
+  model.CheckoutItem:
+    properties:
+      product_id:
+        type: integer
+      qty:
+        type: integer
+    type: object
+  model.CheckoutRequest:
+    properties:
+      customer_id:
+        type: integer
+      items:
+        items:
+          $ref: '#/definitions/model.CheckoutItem'
+        type: array
+      note:
+        type: string
+      paid_amount:
+        type: number
+      payment_type:
+        description: cash | qris | debit | tempo
+        type: string
+      shift_id:
+        type: integer
+      store_id:
+        type: integer
+      warehouse_id:
+        type: integer
+    type: object
+  model.CloseShiftRequest:
+    properties:
+      actual_cash:
+        type: number
+      note:
+        type: string
+    type: object
+  model.CreateCustomerRequest:
+    properties:
+      code:
+        type: string
+      credit_limit:
+        type: number
+      email:
+        type: string
+      name:
+        type: string
+      phone:
+        type: string
+    type: object
+  model.CreateProductRequest:
+    properties:
+      barcodes:
+        items:
+          type: string
+        type: array
+      brand_id:
+        type: integer
+      category_id:
+        type: integer
+      cost:
+        type: number
+      image_url:
+        type: string
+      initial_stock:
+        type: integer
+      name:
+        type: string
+      price:
+        type: number
+      short_name:
+        type: string
+      sku:
+        type: string
+      unit_id:
+        type: integer
+      warehouse_id:
+        type: integer
+    type: object
+  model.Customer:
+    properties:
+      code:
+        type: string
+      credit_limit:
+        type: number
+      current_debt:
+        type: number
+      email:
+        type: string
+      id:
+        type: integer
+      is_active:
+        type: boolean
+      name:
+        type: string
+      phone:
+        type: string
+      points:
+        type: integer
+    type: object
+  model.CustomerListResponse:
+    properties:
+      data:
+        items:
+          $ref: '#/definitions/model.Customer'
+        type: array
+    type: object
+  model.DailySalesResponse:
+    properties:
+      date:
+        example: "2026-12-01"
+        type: string
+      total_sales:
+        example: 30000
+        type: number
+      total_transactions:
+        example: 1
+        type: integer
+    type: object
+  model.ErrorResponse:
+    properties:
+      error:
+        example: invalid request
+        type: string
+    type: object
+  model.HealthErrorResponse:
+    properties:
+      db:
+        example: connection refused
+        type: string
+      status:
+        example: unhealthy
+        type: string
+    type: object
+  model.HealthResponse:
+    properties:
+      db:
+        example: connected
+        type: string
+      status:
+        example: ok
+        type: string
+    type: object
+  model.IDResponse:
+    properties:
+      id:
+        example: 1
+        type: integer
+    type: object
+  model.InventoryItem:
+    properties:
+      id:
+        type: integer
+      product_id:
+        type: integer
+      product_name:
+        type: string
+      quantity:
+        type: integer
+      reserved_qty:
+        type: integer
+      sku:
+        type: string
+      warehouse_id:
+        type: integer
+      warehouse_name:
+        type: string
+    type: object
+  model.InventoryListResponse:
+    properties:
+      data:
+        items:
+          $ref: '#/definitions/model.InventoryItem'
+        type: array
+    type: object
+  model.JournalItem:
+    properties:
+      created_at:
+        type: string
+      description:
+        example: Penjualan tunai
+        type: string
+      entry_date:
+        type: string
+      entry_no:
+        example: JU-20261201-000001
+        type: string
+      id:
+        example: 1
+        type: integer
+      status:
+        example: posted
+        type: string
+      total_credit:
+        example: 30000
+        type: number
+      total_debit:
+        example: 30000
+        type: number
+    type: object
+  model.JournalListResponse:
+    properties:
+      data:
+        items:
+          $ref: '#/definitions/model.JournalItem'
+        type: array
+    type: object
+  model.OpenShiftRequest:
+    properties:
+      note:
+        type: string
+      opening_cash:
+        type: number
+      store_id:
+        type: integer
+      warehouse_id:
+        type: integer
+    type: object
+  model.Product:
+    properties:
+      barcodes:
+        items:
+          type: string
+        type: array
+      brand_id:
+        type: integer
+      category_id:
+        type: integer
+      cost:
+        type: number
+      id:
+        type: integer
+      image_url:
+        type: string
+      is_active:
+        type: boolean
+      name:
+        type: string
+      price:
+        type: number
+      short_name:
+        type: string
+      sku:
+        type: string
+      stock:
+        type: integer
+      unit_id:
+        type: integer
+    type: object
+  model.ProductListResponse:
+    properties:
+      data:
+        items:
+          $ref: '#/definitions/model.Product'
+        type: array
+    type: object
+  model.ProductResponse:
+    properties:
+      data:
+        $ref: '#/definitions/model.Product'
+    type: object
+  model.Shift:
+    properties:
+      actual_cash:
+        type: number
+      cashier_id:
+        type: integer
+      closing_time:
+        type: string
+      id:
+        type: integer
+      opening_cash:
+        type: number
+      opening_time:
+        type: string
+      status:
+        type: string
+      store_id:
+        type: integer
+      total_sales:
+        type: number
+      total_transactions:
+        type: integer
+      warehouse_id:
+        type: integer
+    type: object
+  model.ShiftCloseResponse:
+    properties:
+      shift_id:
+        example: 1
+        type: integer
+      status:
+        example: closed
+        type: string
+    type: object
+  model.ShiftResponse:
+    properties:
+      data:
+        $ref: '#/definitions/model.Shift'
+    type: object
+  model.StatusResponse:
+    properties:
+      status:
+        example: ok
+        type: string
+    type: object
+  model.StockAdjustRequest:
+    properties:
+      note:
+        type: string
+      product_id:
+        type: integer
+      qty_change:
+        type: integer
+      reason_code:
+        type: string
+      warehouse_id:
+        type: integer
+    type: object
+  model.Transaction:
+    properties:
+      cashier_id:
+        type: integer
+      change_amount:
+        type: number
+      created_at:
+        type: string
+      customer_id:
+        type: integer
+      id:
+        type: integer
+      invoice_no:
+        type: string
+      paid_amount:
+        type: number
+      payment_status:
+        type: string
+      payment_type:
+        type: string
+      status:
+        type: string
+      store_id:
+        type: integer
+      subtotal:
+        type: number
+      total:
+        type: number
+      warehouse_id:
+        type: integer
+    type: object
+  model.TransactionListResponse:
+    properties:
+      data:
+        items:
+          $ref: '#/definitions/model.Transaction'
+        type: array
+    type: object
+  model.TransactionResponse:
+    properties:
+      data:
+        $ref: '#/definitions/model.Transaction'
+    type: object
+  model.VoidRequest:
+    properties:
+      reason:
+        example: salah input
+        type: string
+    type: object
+  model.VoidResponse:
+    properties:
+      status:
+        example: voided
+        type: string
+      transaction_id:
+        example: 2
+        type: integer
+    type: object
+  model.Warehouse:
+    properties:
+      code:
+        type: string
+      id:
+        type: integer
+      is_active:
+        type: boolean
+      is_default:
+        type: boolean
+      name:
+        type: string
+    type: object
+  model.WarehouseListResponse:
+    properties:
+      data:
+        items:
+          $ref: '#/definitions/model.Warehouse'
+        type: array
+    type: object
+  ocr.ReceiptItem:
+    properties:
+      cost_price:
+        example: 15000
+        type: number
+      name:
+        example: Kopi Susu 250ml
+        type: string
+      qty:
+        example: 2
+        type: integer
+    type: object
+  ocr.ReceiptOCRResult:
+    properties:
+      items:
+        items:
+          $ref: '#/definitions/ocr.ReceiptItem'
+        type: array
+      raw_text:
+        type: string
+      total_amount:
+        type: number
+    type: object
+host: localhost:8080
+info:
+  contact: {}
+  description: Backend API untuk sistem KASIR POS (Minimarket, Grosir, Hybrid)
+  title: KASIR POS API
+  version: "1.0"
+paths:
+  /api/accounting/coa:
+    get:
+      description: Menampilkan daftar akun akuntansi aktif
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/model.COAListResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: List Chart of Accounts
+      tags:
+      - Accounting
+  /api/accounting/journals:
+    get:
+      description: Menampilkan daftar jurnal akuntansi dengan pagination
+      parameters:
+      - description: Jumlah data per halaman (default 20, max 100)
+        in: query
+        name: limit
+        type: integer
+      - description: Offset data (default 0)
+        in: query
+        name: offset
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/model.JournalListResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: List Journal Entries
+      tags:
+      - Accounting
+  /api/ar:
+    get:
+      description: Menampilkan daftar piutang pelanggan (tempo)
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: List Accounts Receivable
+      tags:
+      - Wholesale
+  /api/ar/{id}/pay:
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: Transaction ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: Amount
+        in: body
+        name: body
+        required: true
+        schema:
+          additionalProperties: true
+          type: object
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/model.StatusResponse'
+      security:
+      - BearerAuth: []
+      summary: Pay Accounts Receivable (Tempo)
+      tags:
+      - Wholesale
+  /api/attributes:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+      security:
+      - BearerAuth: []
+      summary: List Product Attributes
+      tags:
+      - Master Catalog
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: Attribute
+        in: body
+        name: body
+        required: true
+        schema:
+          additionalProperties: true
+          type: object
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/model.IDResponse'
+      security:
+      - BearerAuth: []
+      summary: Create Product Attribute
+      tags:
+      - Master Catalog
+  /api/audit-logs:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+      security:
+      - BearerAuth: []
+      summary: List Audit Logs
+      tags:
+      - System
+  /api/auth/me:
+    get:
+      description: Mengambil profil user yang sedang login beserta role
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Get Current User
+      tags:
+      - Auth
+  /api/bank-accounts:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+      security:
+      - BearerAuth: []
+      summary: List Bank Accounts
+      tags:
+      - Accounting
+  /api/brands:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+      security:
+      - BearerAuth: []
+      summary: List Brands
+      tags:
+      - Master Catalog
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: Brand
+        in: body
+        name: body
+        required: true
+        schema:
+          additionalProperties: true
+          type: object
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/model.IDResponse'
+      security:
+      - BearerAuth: []
+      summary: Create Brand
+      tags:
+      - Master Catalog
+  /api/brands/{id}:
+    delete:
+      parameters:
+      - description: ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/model.StatusResponse'
+      security:
+      - BearerAuth: []
+      summary: Delete Brand
+      tags:
+      - Master Catalog
+    put:
+      consumes:
+      - application/json
+      parameters:
+      - description: ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: Brand
+        in: body
+        name: body
+        required: true
+        schema:
+          additionalProperties: true
+          type: object
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/model.StatusResponse'
+      security:
+      - BearerAuth: []
+      summary: Update Brand
+      tags:
+      - Master Catalog
+  /api/bundles:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+      security:
+      - BearerAuth: []
+      summary: List Product Bundles
+      tags:
+      - Master Catalog
+  /api/categories:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+      security:
+      - BearerAuth: []
+      summary: List Categories
+      tags:
+      - Master Catalog
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: Category
+        in: body
+        name: body
+        required: true
+        schema:
+          additionalProperties: true
+          type: object
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/model.IDResponse'
+      security:
+      - BearerAuth: []
+      summary: Create Category
+      tags:
+      - Master Catalog
+  /api/categories/{id}:
+    delete:
+      parameters:
+      - description: ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/model.StatusResponse'
+      security:
+      - BearerAuth: []
+      summary: Delete Category
+      tags:
+      - Master Catalog
+    put:
+      consumes:
+      - application/json
+      parameters:
+      - description: ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: Category
+        in: body
+        name: body
+        required: true
+        schema:
+          additionalProperties: true
+          type: object
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/model.StatusResponse'
+      security:
+      - BearerAuth: []
+      summary: Update Category
+      tags:
+      - Master Catalog
+  /api/customers:
+    get:
+      description: Menampilkan daftar pelanggan aktif dengan pencarian dan pagination
+      parameters:
+      - description: Kata kunci pencarian (nama atau telepon)
+        in: query
+        name: q
+        type: string
+      - description: Jumlah data per halaman (default 20, max 100)
+        in: query
+        name: limit
+        type: integer
+      - description: Offset data (default 0)
+        in: query
+        name: offset
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/model.CustomerListResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: List Customers
+      tags:
+      - Customers
+    post:
+      consumes:
+      - application/json
+      description: Menambahkan pelanggan baru
+      parameters:
+      - description: Data pelanggan
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/model.CreateCustomerRequest'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/model.IDResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Create Customer
+      tags:
+      - Customers
+  /api/customers/{id}:
+    delete:
+      parameters:
+      - description: Customer ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/model.StatusResponse'
+      security:
+      - BearerAuth: []
+      summary: Delete Customer
+      tags:
+      - Customers
+    put:
+      consumes:
+      - application/json
+      parameters:
+      - description: Customer ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: Customer
+        in: body
+        name: body
+        required: true
+        schema:
+          additionalProperties: true
+          type: object
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/model.StatusResponse'
+      security:
+      - BearerAuth: []
+      summary: Update Customer
+      tags:
+      - Customers
+  /api/customers/{id}/addresses:
+    get:
+      parameters:
+      - description: Customer ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+      security:
+      - BearerAuth: []
+      summary: List Customer Addresses
+      tags:
+      - Customers
+  /api/daily-closings:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+      security:
+      - BearerAuth: []
+      summary: List Daily Closings
+      tags:
+      - Accounting
+  /api/delivery-routes:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+      security:
+      - BearerAuth: []
+      summary: List Delivery Routes
+      tags:
+      - Wholesale
+  /api/expense-categories:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+      security:
+      - BearerAuth: []
+      summary: List Expense Categories
+      tags:
+      - Master Ops
+  /api/expenses:
+    get:
+      description: Menampilkan daftar pengeluaran operasional
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: List Expenses
+      tags:
+      - Accounting
+    post:
+      consumes:
+      - application/json
+      description: Mencatat pengeluaran operasional baru
+      parameters:
+      - description: Data pengeluaran
+        in: body
+        name: body
+        required: true
+        schema:
+          additionalProperties: true
+          type: object
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/model.IDResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Create Expense
+      tags:
+      - Accounting
+  /api/expenses/confirm:
+    post:
+      consumes:
+      - application/json
+      description: Menyimpan pengeluaran setelah direview/revisi sekaligus memasukkan/menambah
+        stok barang ke products & inventory
+      parameters:
+      - description: Data pengeluaran & item barang hasil review
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/handler.ConfirmExpenseRequest'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            additionalProperties: true
+            type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Confirm OCR Expense & Update Stock
+      tags:
+      - Accounting
+  /api/expenses/ocr:
+    post:
+      consumes:
+      - multipart/form-data
+      description: Ekstrak daftar nama barang dan harga beli dari foto struk untuk
+        direview/direvisi sebelum disimpan
+      parameters:
+      - description: Foto struk belanja (jpg/png)
+        in: formData
+        name: image
+        required: true
+        type: file
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/ocr.ReceiptOCRResult'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: OCR Receipt for Expense
+      tags:
+      - Accounting
+  /api/feature-flags:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+      security:
+      - BearerAuth: []
+      summary: List Feature Flags
+      tags:
+      - System
+  /api/fixed-assets:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+      security:
+      - BearerAuth: []
+      summary: List Fixed Assets
+      tags:
+      - Accounting
+  /api/fulfillment:
+    get:
+      description: Menampilkan daftar picking/fulfillment gudang
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: List Fulfillment Tasks
+      tags:
+      - Wholesale
+  /api/fulfillment/{id}/handover:
+    post:
+      parameters:
+      - description: Task ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/model.StatusResponse'
+      security:
+      - BearerAuth: []
+      summary: Handover Fulfillment Task
+      tags:
+      - Wholesale
+  /api/fulfillment/{id}/pick:
+    post:
+      parameters:
+      - description: Task ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/model.StatusResponse'
+      security:
+      - BearerAuth: []
+      summary: Pick Fulfillment Task
+      tags:
+      - Wholesale
+  /api/gift-cards:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+      security:
+      - BearerAuth: []
+      summary: List Gift Cards
+      tags:
+      - Customers
+  /api/inventory:
+    get:
+      description: Menampilkan daftar stok produk per gudang
+      parameters:
+      - description: Filter ID gudang (0 = semua)
+        in: query
+        name: warehouse_id
+        type: integer
+      - description: Jumlah data per halaman (default 20, max 100)
+        in: query
+        name: limit
+        type: integer
+      - description: Offset data (default 0)
+        in: query
+        name: offset
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/model.InventoryListResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: List Inventory
+      tags:
+      - Inventory
+  /api/inventory/adjust:
+    post:
+      consumes:
+      - application/json
+      description: Menyesuaikan stok produk di gudang tertentu
+      parameters:
+      - description: Data penyesuaian stok
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/model.StockAdjustRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/model.StatusResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Adjust Stock
+      tags:
+      - Inventory
+  /api/inventory/low-stock:
+    get:
+      description: Menampilkan produk dengan stok di bawah minimum
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Low Stock Alerts
+      tags:
+      - Inventory
+  /api/notifications:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+      security:
+      - BearerAuth: []
+      summary: List Notifications
+      tags:
+      - System
+  /api/opnames:
+    get:
+      description: Menampilkan daftar stock opname
+      parameters:
+      - description: Limit
+        in: query
+        name: limit
+        type: integer
+      - description: Offset
+        in: query
+        name: offset
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: List Stock Opnames
+      tags:
+      - Inventory
+    post:
+      consumes:
+      - application/json
+      description: Membuat sesi stock opname baru beserta item hasil hitung
+      parameters:
+      - description: Data opname & items
+        in: body
+        name: body
+        required: true
+        schema:
+          additionalProperties: true
+          type: object
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/model.IDResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Create Stock Opname
+      tags:
+      - Inventory
+  /api/opnames/{id}/submit:
+    post:
+      parameters:
+      - description: Opname ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/model.StatusResponse'
+      security:
+      - BearerAuth: []
+      summary: Submit Stock Opname
+      tags:
+      - Inventory
+  /api/payment-methods:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+      security:
+      - BearerAuth: []
+      summary: List Payment Methods
+      tags:
+      - Master Ops
+  /api/price-lists:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+      security:
+      - BearerAuth: []
+      summary: List Price Lists
+      tags:
+      - Master Catalog
+  /api/products:
+    get:
+      description: Menampilkan daftar produk dengan pencarian dan pagination
+      parameters:
+      - description: Kata kunci pencarian (nama atau SKU)
+        in: query
+        name: q
+        type: string
+      - description: Jumlah data per halaman (default 20, max 100)
+        in: query
+        name: limit
+        type: integer
+      - description: Offset data (default 0)
+        in: query
+        name: offset
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/model.ProductListResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: List Products
+      tags:
+      - Products
+    post:
+      consumes:
+      - application/json
+      description: Membuat produk baru
+      parameters:
+      - description: Data produk
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/model.CreateProductRequest'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/model.IDResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Create Product
+      tags:
+      - Products
+  /api/products/{id}:
+    delete:
+      description: Soft-delete produk berdasarkan ID
+      parameters:
+      - description: Product ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/model.StatusResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Delete Product
+      tags:
+      - Products
+    get:
+      description: Mengambil detail produk berdasarkan ID
+      parameters:
+      - description: Product ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/model.ProductResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Get Product by ID
+      tags:
+      - Products
+    put:
+      consumes:
+      - application/json
+      description: Memperbarui data produk berdasarkan ID
+      parameters:
+      - description: Product ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: Data produk
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/model.CreateProductRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/model.StatusResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Update Product
+      tags:
+      - Products
+  /api/products/{id}/variants:
+    get:
+      parameters:
+      - description: Product ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+      security:
+      - BearerAuth: []
+      summary: List Product Variants
+      tags:
+      - Master Catalog
+  /api/products/barcode/{code}:
+    get:
+      description: Mencari produk berdasarkan kode barcode
+      parameters:
+      - description: Barcode produk
+        in: path
+        name: code
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/model.ProductResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Get Product by Barcode
+      tags:
+      - Products
+  /api/products/scan-image:
+    post:
+      consumes:
+      - multipart/form-data
+      description: Ekstrak embedding gambar produk menggunakan ONNX MobileNetV3 dan
+        cari kandidat produk
+      parameters:
+      - description: File gambar produk (jpg/png)
+        in: formData
+        name: image
+        required: true
+        type: file
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Scan Product Image (ONNX)
+      tags:
+      - Products
+  /api/promotions:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+      security:
+      - BearerAuth: []
+      summary: List Promotions
+      tags:
+      - Master Ops
+  /api/public/products:
+    get:
+      parameters:
+      - description: Limit
+        in: query
+        name: limit
+        type: integer
+      - description: Offset
+        in: query
+        name: offset
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+      summary: Public Catalog (Customer App)
+      tags:
+      - Public
+  /api/purchase-orders:
+    get:
+      description: Menampilkan daftar purchase order ke supplier
+      parameters:
+      - description: Limit
+        in: query
+        name: limit
+        type: integer
+      - description: Offset
+        in: query
+        name: offset
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: List Purchase Orders
+      tags:
+      - Purchasing
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: Data PO & items
+        in: body
+        name: body
+        required: true
+        schema:
+          additionalProperties: true
+          type: object
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/model.IDResponse'
+      security:
+      - BearerAuth: []
+      summary: Create Purchase Order
+      tags:
+      - Purchasing
+  /api/purchase-orders/{id}/receive:
+    post:
+      parameters:
+      - description: PO ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/model.StatusResponse'
+      security:
+      - BearerAuth: []
+      summary: Receive Purchase Order
+      tags:
+      - Purchasing
+  /api/reports/balance-sheet:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Balance Sheet Report
+      tags:
+      - Reports
+  /api/reports/daily-sales:
+    get:
+      description: Ringkasan jumlah transaksi dan total penjualan harian
+      parameters:
+      - description: Tanggal (YYYY-MM-DD, default hari ini)
+        in: query
+        name: date
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/model.DailySalesResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Daily Sales Report
+      tags:
+      - Reports
+  /api/reports/profit-loss:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Profit & Loss Report
+      tags:
+      - Reports
+  /api/reports/trial-balance:
+    get:
+      description: Laporan neraca saldo per akun dari jurnal yang sudah diposting
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Trial Balance Report
+      tags:
+      - Reports
+  /api/returns:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+      security:
+      - BearerAuth: []
+      summary: List Returns
+      tags:
+      - Transactions
+  /api/sales-documents:
+    get:
+      description: Menampilkan daftar quotation / sales order (mode grosir/hybrid)
+      parameters:
+      - description: Limit
+        in: query
+        name: limit
+        type: integer
+      - description: Offset
+        in: query
+        name: offset
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: List Sales Documents
+      tags:
+      - Wholesale
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: Sales document & items
+        in: body
+        name: body
+        required: true
+        schema:
+          additionalProperties: true
+          type: object
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/model.IDResponse'
+      security:
+      - BearerAuth: []
+      summary: Create Sales Document
+      tags:
+      - Wholesale
+  /api/settings:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+      security:
+      - BearerAuth: []
+      summary: List Settings
+      tags:
+      - Master Ops
+    put:
+      consumes:
+      - application/json
+      parameters:
+      - description: Setting key-value
+        in: body
+        name: body
+        required: true
+        schema:
+          additionalProperties:
+            type: string
+          type: object
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/model.StatusResponse'
+      security:
+      - BearerAuth: []
+      summary: Update Setting
+      tags:
+      - Master Ops
+  /api/shifts/close:
+    post:
+      consumes:
+      - application/json
+      description: Menutup shift kasir yang sedang terbuka
+      parameters:
+      - description: Data penutupan shift
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/model.CloseShiftRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/model.ShiftCloseResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Close Shift
+      tags:
+      - Shifts
+  /api/shifts/current:
+    get:
+      description: Mengambil shift kasir yang sedang terbuka
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/model.ShiftResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Get Current Shift
+      tags:
+      - Shifts
+  /api/shifts/open:
+    post:
+      consumes:
+      - application/json
+      description: Membuka shift kasir baru
+      parameters:
+      - description: Data pembukaan shift
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/model.OpenShiftRequest'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/model.IDResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Open Shift
+      tags:
+      - Shifts
+  /api/stock-movements:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+      security:
+      - BearerAuth: []
+      summary: List Stock Movements
+      tags:
+      - Inventory
+  /api/stores:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+      security:
+      - BearerAuth: []
+      summary: List Stores
+      tags:
+      - Master Ops
+  /api/suppliers:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+      security:
+      - BearerAuth: []
+      summary: List Suppliers
+      tags:
+      - Master Ops
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: Supplier
+        in: body
+        name: body
+        required: true
+        schema:
+          additionalProperties: true
+          type: object
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/model.IDResponse'
+      security:
+      - BearerAuth: []
+      summary: Create Supplier
+      tags:
+      - Master Ops
+  /api/suppliers/{id}:
+    delete:
+      parameters:
+      - description: ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/model.StatusResponse'
+      security:
+      - BearerAuth: []
+      summary: Delete Supplier
+      tags:
+      - Master Ops
+  /api/tax-rates:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+      security:
+      - BearerAuth: []
+      summary: List Tax Rates
+      tags:
+      - Master Ops
+  /api/transactions:
+    get:
+      description: Menampilkan daftar transaksi dengan pagination
+      parameters:
+      - description: Jumlah data per halaman (default 20, max 100)
+        in: query
+        name: limit
+        type: integer
+      - description: Offset data (default 0)
+        in: query
+        name: offset
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/model.TransactionListResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: List Transactions
+      tags:
+      - Transactions
+  /api/transactions/{id}/void:
+    post:
+      consumes:
+      - application/json
+      description: Membatalkan transaksi dan mengembalikan stok ke inventory secara
+        atomic
+      parameters:
+      - description: Transaction ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: Alasan pembatalan
+        in: body
+        name: body
+        schema:
+          $ref: '#/definitions/model.VoidRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/model.VoidResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Void Transaction
+      tags:
+      - Transactions
+  /api/transactions/checkout:
+    post:
+      consumes:
+      - application/json
+      description: Membuat transaksi penjualan baru secara atomic (potong stok dengan
+        FOR UPDATE)
+      parameters:
+      - description: Data checkout
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/model.CheckoutRequest'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/model.TransactionResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: POS Checkout
+      tags:
+      - Transactions
+  /api/transactions/held:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+      security:
+      - BearerAuth: []
+      summary: List Held Transactions
+      tags:
+      - Transactions
+  /api/transactions/hold:
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: Cart data
+        in: body
+        name: body
+        required: true
+        schema:
+          additionalProperties: true
+          type: object
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/model.IDResponse'
+      security:
+      - BearerAuth: []
+      summary: Hold Transaction
+      tags:
+      - Transactions
+  /api/transfers:
+    get:
+      description: Menampilkan daftar transfer stok antar gudang
+      parameters:
+      - description: Limit
+        in: query
+        name: limit
+        type: integer
+      - description: Offset
+        in: query
+        name: offset
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: List Stock Transfers
+      tags:
+      - Inventory
+    post:
+      consumes:
+      - application/json
+      description: Membuat dokumen transfer stok antar gudang beserta item barang
+      parameters:
+      - description: Data transfer & items
+        in: body
+        name: body
+        required: true
+        schema:
+          additionalProperties: true
+          type: object
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/model.IDResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Create Stock Transfer
+      tags:
+      - Inventory
+  /api/transfers/{id}/receive:
+    post:
+      parameters:
+      - description: Transfer ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/model.StatusResponse'
+      security:
+      - BearerAuth: []
+      summary: Receive Stock Transfer
+      tags:
+      - Inventory
+  /api/transfers/{id}/send:
+    post:
+      parameters:
+      - description: Transfer ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/model.StatusResponse'
+      security:
+      - BearerAuth: []
+      summary: Send Stock Transfer
+      tags:
+      - Inventory
+  /api/units:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+      security:
+      - BearerAuth: []
+      summary: List Units
+      tags:
+      - Master Catalog
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: Unit
+        in: body
+        name: body
+        required: true
+        schema:
+          additionalProperties: true
+          type: object
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/model.IDResponse'
+      security:
+      - BearerAuth: []
+      summary: Create Unit
+      tags:
+      - Master Catalog
+  /api/units/{id}:
+    delete:
+      parameters:
+      - description: ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/model.StatusResponse'
+      security:
+      - BearerAuth: []
+      summary: Delete Unit
+      tags:
+      - Master Catalog
+    put:
+      consumes:
+      - application/json
+      parameters:
+      - description: ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: Unit
+        in: body
+        name: body
+        required: true
+        schema:
+          additionalProperties: true
+          type: object
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/model.StatusResponse'
+      security:
+      - BearerAuth: []
+      summary: Update Unit
+      tags:
+      - Master Catalog
+  /api/users:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+      security:
+      - BearerAuth: []
+      summary: List Users
+      tags:
+      - Master Ops
+  /api/wa-templates:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+      security:
+      - BearerAuth: []
+      summary: List WhatsApp Templates
+      tags:
+      - Integrations
+  /api/wa/receipt/{id}:
+    get:
+      description: Membuat deep link wa.me untuk mengirim struk transaksi ke pelanggan
+      parameters:
+      - description: Transaction ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: Nomor HP tujuan (contoh 628123456789)
+        in: query
+        name: phone
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Generate WhatsApp Receipt Link
+      tags:
+      - Integrations
+  /api/warehouses:
+    get:
+      description: Menampilkan daftar gudang aktif
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/model.WarehouseListResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: List Warehouses
+      tags:
+      - Inventory
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: Warehouse
+        in: body
+        name: body
+        required: true
+        schema:
+          additionalProperties: true
+          type: object
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/model.IDResponse'
+      security:
+      - BearerAuth: []
+      summary: Create Warehouse
+      tags:
+      - Master Ops
+  /api/webhooks:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+      security:
+      - BearerAuth: []
+      summary: List Webhooks
+      tags:
+      - System
+  /health:
+    get:
+      description: Cek status aplikasi dan koneksi database PostgreSQL
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/model.HealthResponse'
+        "503":
+          description: Service Unavailable
+          schema:
+            $ref: '#/definitions/model.HealthErrorResponse'
+      summary: Health Check
+      tags:
+      - Health
+securityDefinitions:
+  BearerAuth:
+    description: 'Masukkan token dengan format: Bearer <firebase_id_token>'
+    in: header
+    name: Authorization
+    type: apiKey
+swagger: "2.0"
