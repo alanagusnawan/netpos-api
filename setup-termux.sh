@@ -1,17 +1,23 @@
 #!/data/data/com.termux/files/usr/bin/bash
 # ====================================================================
-# Setup kasir-api di Termux (proot Ubuntu)  -- v7
+# Setup kasir-api di Termux (proot Ubuntu)  -- v8
 #
-# Perubahan v7 (dibanding v6):
-#   - BUG: cluster hasil initdb yang dimatikan paksa (pkill -9 / Ctrl+C)
-#     di tengah jalan tetap punya pg_control, sehingga skrip menganggapnya
-#     "utuh". Akibatnya muncul: FATAL: database "postgres" does not exist
-#     (database postgres dibuat di langkah TERAKHIR initdb).
-#     Sekarang initdb yang sukses diberi penanda
-#     (<data>/.kasir_initdb_ok). Cluster tanpa penanda dianggap rusak dan
-#     dibuat ulang otomatis.
-#   - psql memakai -d template1 untuk membuat role/database, supaya tidak
-#     bergantung pada database "postgres".
+# Perubahan v8 (dibanding v7):
+#   - Laporan initdb lebih sering & lebih lengkap: tiap 10 detik tampil
+#     waktu berjalan, ukuran data, status proses postgres, isi log.
+#     (Log initdb sering kosong sampai selesai karena buffer; itu normal,
+#     jadi status proses + ukuran data yang jadi patokan.)
+#   - Kalau initdb mati cepat, errornya langsung tampil (cek tiap 5 detik,
+#     tidak menunggu 15 detik), lengkap dengan kode keluar
+#     (124 = kena timeout) dan isi folder data.
+#   - initdb dijalankan dengan -d? TIDAK; log verbose tidak dipakai,
+#     tapi seluruh output (stdout+stderr) disimpan di /tmp/initdb.log.
+#   - Cek awal: ruang disk kosong, dan opsi io_method divalidasi lewat
+#     "postgres -C io_method" sebelum dipakai (kalau tidak dikenal, dilewati).
+#
+# Perubahan v7 (tetap ada):
+#   - Penanda <data>/.kasir_initdb_ok; cluster tanpa penanda dibuat ulang
+#   - psql memakai -d template1
 #
 # Perubahan v6 (tetap ada):
 #   - start-pg cek lewat pg_isready, bersihkan pid/socket basi
@@ -19,7 +25,6 @@
 #
 # Perubahan v5 (tetap ada):
 #   - initdb dengan --no-sync dan (PG 18+) io_method=sync
-#   - initdb di background + heartbeat, log di /tmp/initdb.log
 #   - Opsi USE_NO_SECCOMP=1 kalau initdb macet
 #
 # Pemakaian:
@@ -76,7 +81,7 @@ fi
 echo ">>> Update apt & install base packages"
 apt-get update -y < /dev/null
 apt-get install -y $APT_OPTS \
-    curl wget git build-essential gcc libc6-dev \
+    curl wget git build-essential gcc libc6-dev procps \
     tesseract-ocr tesseract-ocr-ind tesseract-ocr-eng \
     ca-certificates < /dev/null
 
@@ -250,7 +255,7 @@ if [ ! -f /usr/local/lib/libonnxruntime.so ]; then
 fi
 
 # ================================================================
-# POSTGRESQL (v7)
+# POSTGRESQL (v8)
 # ================================================================
 PG_VERSION=$(ls /usr/lib/postgresql/ 2>/dev/null | sort -V | tail -n1)
 if [ -z "$PG_VERSION" ]; then
@@ -272,8 +277,7 @@ else
 fi
 
 # --- (1) Buat cluster kalau belum ada / rusak ---
-# [v7] Cluster dianggap utuh HANYA kalau ada penanda initdb sukses.
-#      (pg_control sudah ada sebelum initdb selesai, jadi tidak cukup.)
+# Cluster dianggap utuh HANYA kalau ada penanda initdb sukses.
 if [ -f "${INITDB_OK}" ] && [ -f "${PG_DATA}/global/pg_control" ] && [ -f "${PG_CONF}" ]; then
     echo ">>> [PG] Cluster sudah ada & utuh, dipakai ulang"
 else
@@ -290,6 +294,9 @@ else
     mkdir -p "${PG_DATA}" /var/run/postgresql /var/log/postgresql
     chmod 700 "${PG_DATA}"
     PG_CONF="${PG_DATA}/postgresql.conf"
+
+    # [v8] Info awal: ruang disk kosong
+    echo ">>> [PG] Ruang disk kosong: $(df -h /var/lib 2>/dev/null | awk 'NR==2{print $4}')"
 
     # Wrapper "postgres": langsung sukses untuk --check / -x0
     PG_WRAP="/usr/lib/postgresql/${PG_VERSION}/binwrap"
@@ -312,9 +319,15 @@ WRAPEOF
         INITDB_SHARE="-L /usr/share/postgresql/${PG_VERSION}"
     fi
 
+    # [v8] io_method hanya dipakai kalau PG 18+ DAN dikenali binary-nya
     EXTRA_SET=""
     if [ "${PG_MAJOR}" -ge 18 ] 2>/dev/null; then
-        EXTRA_SET="--set=io_method=sync"
+        if $PGRUN "${PG_BIN}/postgres" -C io_method >/dev/null 2>&1 < /dev/null; then
+            EXTRA_SET="--set=io_method=sync"
+            echo ">>> [PG] io_method=sync dipakai saat initdb"
+        else
+            echo ">>> [PG] io_method tidak dikenali binary ini, dilewati"
+        fi
     fi
 
     INITDB_LOG=/tmp/initdb.log
@@ -333,25 +346,37 @@ WRAPEOF
         ${EXTRA_SET} < /dev/null > "${INITDB_LOG}" 2>&1 &
     IPID=$!
 
+    # [v8] Pantau tiap 5 detik (cepat tahu kalau mati), laporan tiap 10 detik
+    START_TS=$(date +%s)
+    TICK=0
     while kill -0 "${IPID}" 2>/dev/null; do
-        sleep 15
-        if kill -0 "${IPID}" 2>/dev/null; then
-            LAST=$(tail -n 1 "${INITDB_LOG}" 2>/dev/null | cut -c1-70)
+        sleep 5
+        TICK=$((TICK + 1))
+        if [ $((TICK % 2)) -eq 0 ] && kill -0 "${IPID}" 2>/dev/null; then
+            NOW=$(date +%s)
+            ELAPSED=$((NOW - START_TS))
+            LAST=$(tail -n 1 "${INITDB_LOG}" 2>/dev/null | cut -c1-50)
             SIZE=$(du -sk "${PG_DATA}" 2>/dev/null | cut -f1)
-            echo "    ... masih jalan | tahap: ${LAST} | data: ${SIZE:-0} KB"
+            PSINFO=$(ps -eo stat,time,args 2>/dev/null | grep -E '[p]ostgres' | head -n 1 | cut -c1-50 || true)
+            echo "    ... ${ELAPSED}s | data: ${SIZE:-0} KB | proses: ${PSINFO:-tidak ada} | log: ${LAST:-kosong}"
         fi
     done
 
-    if wait "${IPID}"; then
+    IRC=0
+    wait "${IPID}" || IRC=$?
+    if [ "${IRC}" = "0" ]; then
         echo ">>> [PG] initdb selesai ✓"
         tail -n 5 "${INITDB_LOG}"
-        # [v7] Penanda: initdb benar-benar sampai akhir
+        # Penanda: initdb benar-benar sampai akhir
         touch "${INITDB_OK}"
     else
-        echo "!!! [PG] initdb gagal / timeout. 25 baris terakhir log:"
-        tail -n 25 "${INITDB_LOG}"
+        echo "!!! [PG] initdb GAGAL. Kode keluar: ${IRC} (124 = kena timeout 900 detik)"
+        echo "--- 40 baris terakhir /tmp/initdb.log ---"
+        tail -n 40 "${INITDB_LOG}"
+        echo "--- isi folder data ---"
+        ls -la "${PG_DATA}" 2>/dev/null | head -n 30 || true
         echo ""
-        echo "    Coba jalankan ulang dengan:  USE_NO_SECCOMP=1 bash setup-kasir.sh"
+        echo "    Kirim tampilan di atas. Atau coba:  USE_NO_SECCOMP=1 bash setup-kasir.sh"
         rm -rf "${PG_DATA}" "${PG_WRAP}"
         exit 1
     fi
@@ -475,7 +500,6 @@ fi
 echo ">>> [PG] PostgreSQL berhasil start & siap menerima koneksi ✓"
 
 # --- (7) Buat role mac + database kasir_pos ---
-# [v7] -d template1: tidak bergantung pada database "postgres"
 echo ">>> [PG] Buat role mac & database kasir_pos"
 PSQL="${PG_BIN}/psql -U postgres -h /var/run/postgresql -d template1"
 $PGRUN $PSQL -tc "SELECT 1 FROM pg_roles WHERE rolname='mac'" | grep -q 1 \
@@ -484,7 +508,7 @@ $PGRUN $PSQL -tc "SELECT 1 FROM pg_database WHERE datname='kasir_pos'" | grep -q
     || $PGRUN $PSQL -c "CREATE DATABASE kasir_pos OWNER mac;"
 
 echo ">>> [PG] Verifikasi koneksi ke kasir_pos"
-$PGRUN "${PG_BIN}/psql" -U mac -h /var/run/postgresql -d kasir_pos -tc "SELECT 'OK: kasir_pos siap' ;"
+$PGRUN "${PG_BIN}/psql" -U mac -h /var/run/postgresql -d kasir_pos -tc "SELECT 'OK: kasir_pos siap';"
 
 echo "=== Setup Ubuntu selesai! ==="
 UBUNTU_SETUP_SCRIPT
