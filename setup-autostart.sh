@@ -175,7 +175,7 @@ if [ -d "$APP_DIR_TERMUX/.git" ]; then
         REMOTE_REV=$(git -C "$APP_DIR_TERMUX" rev-parse @{u} 2>/dev/null || echo "$LOCAL_REV")
         if [ "$LOCAL_REV" != "$REMOTE_REV" ]; then
             say ">>> Pembaruan ditemukan! Menarik & build ulang..."
-            (cd "$APP_DIR_TERMUX" && git pull --ff-only) && kasir-build || say "!!! Gagal update, menjalankan versi sebelumnya."
+            (cd "$APP_DIR_TERMUX" && git reset --hard @{u}) && kasir-build || say "!!! Gagal update, menjalankan versi sebelumnya."
         fi
     else
         say ">>> Lewati cek update (offline/tidak ada koneksi)."
@@ -403,8 +403,8 @@ if [ "$LOCAL" = "$REMOTE" ]; then
     exit 0
 fi
 
-echo ">>> Pembaruan ditemukan! Melakukan git pull..."
-git pull --ff-only
+echo ">>> Pembaruan ditemukan! Melakukan update dari remote..."
+git reset --hard @{u}
 kasir-build
 kasir-restart
 echo ">>> Update & restart selesai!"
