@@ -233,7 +233,9 @@ if [ -f "$PIDF" ]; then
     rm -f "$PIDF"
 fi
 echo ">>> Menghentikan PostgreSQL..."
-stop-pg
+if pg_ctl -D "$PREFIX/var/lib/postgresql" status >/dev/null 2>&1; then
+    pg_ctl -D "$PREFIX/var/lib/postgresql" stop >/dev/null 2>&1 || true
+fi
 termux-wake-unlock 2>/dev/null || true
 echo "Selesai."
 DOWNEOF

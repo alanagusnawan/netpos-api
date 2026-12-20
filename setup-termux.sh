@@ -88,10 +88,10 @@ if [ ! -f /usr/local/lib/libonnxruntime.so ]; then
     wget -q "https://github.com/microsoft/onnxruntime/releases/download/v${ORT_VERSION}/onnxruntime-linux-aarch64-${ORT_VERSION}.tgz" -O /tmp/ort.tgz
     tar -xzf /tmp/ort.tgz -C /tmp
     cp /tmp/onnxruntime-linux-aarch64-${ORT_VERSION}/lib/libonnxruntime.so* /usr/local/lib/
-    ln -sf /usr/local/lib/libonnxruntime.so /usr/local/lib/onnxruntime.so
-    ldconfig
     rm -rf /tmp/ort.tgz /tmp/onnxruntime-linux-aarch64-${ORT_VERSION}
 fi
+ln -sf /usr/local/lib/libonnxruntime.so /usr/local/lib/onnxruntime.so
+ldconfig
 
 '
 success "Environment Ubuntu (Go, Tesseract, ONNX) siap."
