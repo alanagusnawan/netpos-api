@@ -408,6 +408,7 @@ fi
 
 echo ">>> Pembaruan ditemukan! Melakukan update dari remote..."
 git reset --hard @{u}
+[ -f "$APP_DIR/setup-autostart.sh" ] && chmod +x "$APP_DIR/setup-autostart.sh" && "$APP_DIR/setup-autostart.sh" >/dev/null
 kasir-build
 kasir-restart
 echo ">>> Update & restart selesai!"
