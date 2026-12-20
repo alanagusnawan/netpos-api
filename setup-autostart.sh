@@ -124,7 +124,10 @@ termux-wake-lock 2>/dev/null || true
 
 # ---- PostgreSQL ----
 say ">>> PostgreSQL..."
-start-pg >> "$STATE/boot.log" 2>&1 || say "!!! start-pg gagal, lihat $STATE/boot.log"
+PGDATA="$PREFIX/var/lib/postgresql"
+if ! pg_ctl -D "$PGDATA" status >/dev/null 2>&1; then
+    pg_ctl -D "$PGDATA" -l "$PGDATA/logfile" start >> "$STATE/boot.log" 2>&1 || say "!!! PostgreSQL gagal start, lihat $STATE/boot.log"
+fi
 
 READY=0
 for i in $(seq 1 "$PG_WAIT"); do
