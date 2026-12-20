@@ -7,17 +7,12 @@ pkg install -y proot-distro git curl wget
 
 echo "=== 2. Cek / Install Ubuntu ==="
 
-# Tes apakah container benar-benar bisa dipakai
 if proot-distro login ubuntu -- /bin/true >/dev/null 2>&1; then
     echo "Ubuntu sudah terpasang & berfungsi, lanjut..."
 else
     echo "Ubuntu belum ada / rusak. Bersihkan dulu lalu install..."
-
-    # Bersihkan sisa instalasi yang bikin 'already exists'
     proot-distro remove ubuntu >/dev/null 2>&1 || true
     rm -rf "$PREFIX/var/lib/proot-distro/installed-rootfs/ubuntu" 2>/dev/null || true
-
-    # Install ulang
     if ! proot-distro install ubuntu; then
         echo "Gagal install Ubuntu. Cek koneksi / ruang penyimpanan."
         exit 1
@@ -36,10 +31,6 @@ apt-get install -y \
     tesseract-ocr tesseract-ocr-ind tesseract-ocr-eng \
     ca-certificates
 
-# ================================================================
-# Install PostgreSQL hanya jika belum terpasang
-# (mencegah postinst re-trigger yang bisa bikin init gagal)
-# ================================================================
 if ! dpkg -l postgresql 2>/dev/null | grep -q "^ii "; then
     echo ">>> Install PostgreSQL (fresh)"
     apt-get install -y postgresql postgresql-contrib
@@ -48,7 +39,7 @@ else
 fi
 
 # ================================================================
-# LD_PRELOAD LIBRARY: fake geteuid + stat (konsisten 1000)
+# LD_PRELOAD LIBRARY (tidak berubah)
 # ================================================================
 echo ">>> Build LD_PRELOAD library..."
 mkdir -p /usr/local/lib
@@ -168,8 +159,6 @@ CEOF
 gcc -shared -fPIC -O2 -o /usr/local/lib/nonroot.so /usr/local/lib/nonroot.c -ldl
 chmod 755 /usr/local/lib/nonroot.so
 echo ">>> LD_PRELOAD library built: /usr/local/lib/nonroot.so"
-
-# Export LD_PRELOAD agar semua child process (initdb, postgres, pg_ctl) dapat
 export LD_PRELOAD=/usr/local/lib/nonroot.so
 
 # ================================================================
@@ -199,15 +188,34 @@ if [ ! -f /usr/local/lib/libonnxruntime.so ]; then
 fi
 
 # ================================================================
-# POSTGRESQL: deteksi cluster, reinit jika rusak, chown root:root,
-#             freeze shared buffer, LD_PRELOAD wrapper
+# POSTGRESQL — versi diperbaiki
+# [UPDATED] Perubahan vs versi lama:
+#   - shared_buffers 16MB (dari 64MB) — lebih aman di proot
+#   - shared_memory_type = mmap (eksplisit)
+#   - max_connections = 20 — hemat shared memory
+#   - pg_createcluster pakai --set=... supaya initdb tidak
+#     auto-probe ("selecting default shared_buffers ...") yang
+#     bisa hang di proot
+#   - timeout 120 dtk buat pg_createcluster
+#   - wrapper start-pg pakai -t 20 (bukan default 60s)
+#   - diagnosa log kalau start gagal
 # ================================================================
+
+# [UPDATED] Opsi initdb yang aman untuk Termux/proot
+PG_INITDB_OPTS="--set=shared_buffers=16MB --set=max_connections=20 --set=dynamic_shared_memory_type=none --set=shared_memory_type=mmap"
+
 PG_VERSION=$(ls /etc/postgresql/ 2>/dev/null | sort -V | tail -n1)
 if [ -z "$PG_VERSION" ]; then
     echo ">>> [PG] Tidak ada cluster, coba init ulang..."
     PG_VERSION=$(ls /usr/lib/postgresql/ 2>/dev/null | sort -V | tail -n1)
     [ -z "$PG_VERSION" ] && PG_VERSION=16
-    pg_createcluster "${PG_VERSION}" main 2>&1 || true
+    # [UPDATED] --set mencegah initdb auto-probe shared_buffers (penyebab hang)
+    #           timeout 120 mencegah skrip nyangkut kalau tetap hang
+    if ! timeout 120 pg_createcluster "${PG_VERSION}" main -- ${PG_INITDB_OPTS}; then
+        echo "!!! [PG] pg_createcluster timeout/gagal. Cek log:"
+        tail -30 /var/log/postgresql/pg_createcluster-*.log 2>/dev/null || true
+        exit 1
+    fi
     PG_VERSION=$(ls /etc/postgresql/ 2>/dev/null | sort -V | tail -n1)
 fi
 
@@ -215,14 +223,19 @@ PG_DATA="/var/lib/postgresql/${PG_VERSION}/main"
 PG_CONF="/etc/postgresql/${PG_VERSION}/main/postgresql.conf"
 PG_HBA="/etc/postgresql/${PG_VERSION}/main/pg_hba.conf"
 
-# Deteksi cluster rusak (tidak ada PG_VERSION)
+# Deteksi cluster rusak
 if [ ! -f "${PG_DATA}/PG_VERSION" ]; then
     echo ">>> [PG] Cluster rusak/tidak lengkap → reinit..."
     service postgresql stop 2>/dev/null || true
     pg_ctlcluster "${PG_VERSION}" main stop 2>/dev/null || true
     rm -rf "/var/lib/postgresql/${PG_VERSION}/main"
     rm -rf "/etc/postgresql/${PG_VERSION}/main"
-    pg_createcluster "${PG_VERSION}" main 2>&1 || true
+    # [UPDATED] pakai --set + timeout juga di jalur reinit
+    if ! timeout 120 pg_createcluster "${PG_VERSION}" main -- ${PG_INITDB_OPTS}; then
+        echo "!!! [PG] pg_createcluster timeout/gagal saat reinit."
+        tail -30 /var/log/postgresql/pg_createcluster-*.log 2>/dev/null || true
+        exit 1
+    fi
 fi
 
 if [ ! -f "${PG_DATA}/PG_VERSION" ]; then
@@ -230,9 +243,12 @@ if [ ! -f "${PG_DATA}/PG_VERSION" ]; then
     exit 1
 fi
 
-# Stop PG sebelum mengubah config
+# Stop PG sebelum ubah config
 service postgresql stop 2>/dev/null || true
 pg_ctlcluster "${PG_VERSION}" main stop 2>/dev/null || true
+# [UPDATED] bersihkan postgres liar yang bisa bikin start hang
+pkill -9 postgres 2>/dev/null || true
+sleep 1
 
 # --- (1) chown root:root ---
 echo ">>> [PG] chown -R root:root semua path PostgreSQL"
@@ -241,16 +257,21 @@ chown -R root:root /etc/postgresql
 chown -R root:root /var/log/postgresql 2>/dev/null || true
 chown -R root:root /var/run/postgresql 2>/dev/null || true
 
-# --- (2) Freeze shared buffer ---
-echo ">>> [PG] Freeze shared buffer & config"
+# --- (2) Freeze config ---
+# [UPDATED] nilai lebih kecil + shared_memory_type eksplisit
+echo ">>> [PG] Freeze config (shared_buffers=16MB, mmap, max_conn=20)"
 sed -i -E "s|^[#[:space:]]*dynamic_shared_memory_type[[:space:]]*=.*|dynamic_shared_memory_type = none|" "$PG_CONF"
-sed -i -E "s|^[#[:space:]]*shared_buffers[[:space:]]*=.*|shared_buffers = 64MB|" "$PG_CONF"
+sed -i -E "s|^[#[:space:]]*shared_memory_type[[:space:]]*=.*|shared_memory_type = mmap|" "$PG_CONF"
+sed -i -E "s|^[#[:space:]]*shared_buffers[[:space:]]*=.*|shared_buffers = 16MB|" "$PG_CONF"
+sed -i -E "s|^[#[:space:]]*max_connections[[:space:]]*=.*|max_connections = 20|" "$PG_CONF"
 sed -i -E "s|^[#[:space:]]*unix_socket_directories[[:space:]]*=.*|unix_socket_directories = '/var/run/postgresql'|" "$PG_CONF"
 sed -i -E "s|^[#[:space:]]*listen_addresses[[:space:]]*=.*|listen_addresses = 'localhost'|" "$PG_CONF"
 grep -q "^dynamic_shared_memory_type" "$PG_CONF" || echo "dynamic_shared_memory_type = none" >> "$PG_CONF"
-grep -q "^shared_buffers"            "$PG_CONF" || echo "shared_buffers = 64MB"            >> "$PG_CONF"
-grep -q "^unix_socket_directories"   "$PG_CONF" || echo "unix_socket_directories = '/var/run/postgresql'" >> "$PG_CONF"
-grep -q "^listen_addresses"          "$PG_CONF" || echo "listen_addresses = 'localhost'"  >> "$PG_CONF"
+grep -q "^shared_memory_type"          "$PG_CONF" || echo "shared_memory_type = mmap"          >> "$PG_CONF"
+grep -q "^shared_buffers"              "$PG_CONF" || echo "shared_buffers = 16MB"              >> "$PG_CONF"
+grep -q "^max_connections"             "$PG_CONF" || echo "max_connections = 20"               >> "$PG_CONF"
+grep -q "^unix_socket_directories"     "$PG_CONF" || echo "unix_socket_directories = '/var/run/postgresql'" >> "$PG_CONF"
+grep -q "^listen_addresses"            "$PG_CONF" || echo "listen_addresses = 'localhost'"     >> "$PG_CONF"
 
 # --- (3) pg_hba.conf: trust ---
 cat > "$PG_HBA" << 'HBAEOF'
@@ -260,10 +281,11 @@ host    all             all             ::1/128                 trust
 HBAEOF
 chown root:root "$PG_HBA"
 
-# --- (4) Disable autostart (hindari konflik dgn service postgresql start) ---
+# --- (4) Disable autostart ---
 echo "manual" > "/etc/postgresql/${PG_VERSION}/main/start.conf"
 
 # --- (5) Wrapper start-pg / stop-pg ---
+# [UPDATED] tambah -t 20 supaya gagal cepat, tidak hang 60 dtk
 cat > /usr/local/bin/start-pg << 'STARTEOF'
 #!/bin/bash
 set -e
@@ -273,7 +295,7 @@ PG_CONF="/etc/postgresql/${PG_VERSION}/main/postgresql.conf"
 export LD_PRELOAD=/usr/local/lib/nonroot.so
 exec /usr/lib/postgresql/${PG_VERSION}/bin/pg_ctl \
     -D "${PG_DATA}" -o "-c config_file=${PG_CONF}" \
-    -l /var/log/postgresql/postgresql.log -w start
+    -l /var/log/postgresql/postgresql.log -w -t 20 start
 STARTEOF
 chmod +x /usr/local/bin/start-pg
 
@@ -283,13 +305,26 @@ set -e
 PG_VERSION=$(ls /etc/postgresql/ | sort -V | tail -n1)
 PG_DATA="/var/lib/postgresql/${PG_VERSION}/main"
 export LD_PRELOAD=/usr/local/lib/nonroot.so
-/usr/lib/postgresql/${PG_VERSION}/bin/pg_ctl -D "${PG_DATA}" -w stop -m fast
+/usr/lib/postgresql/${PG_VERSION}/bin/pg_ctl -D "${PG_DATA}" -w -t 20 stop -m fast
 STOPEOF
 chmod +x /usr/local/bin/stop-pg
 
-# --- (6) Start PG ---
+# --- (6) Start PG dengan diagnosa ---
+# [UPDATED] kalau gagal, langsung cetak log + saran, tidak lanjut buta
 echo ">>> [PG] Start PostgreSQL via start-pg"
-/usr/local/bin/start-pg
+if ! /usr/local/bin/start-pg; then
+    echo "!!! [PG] Start gagal. Cek log:"
+    tail -50 /var/log/postgresql/postgresql.log 2>/dev/null || true
+    echo ""
+    echo "Kemungkinan penyebab & solusi:"
+    echo "  - shared_buffers masih terlalu besar → turunkan ke 8MB:"
+    echo "      sed -i -E 's|^shared_buffers.*|shared_buffers = 8MB|' $PG_CONF"
+    echo "  - proses postgres lama nyangkut → pkill -9 postgres"
+    echo "  - dynamic_shared_memory_type belum none → cek $PG_CONF"
+    echo "  - initdb sempat hang → proot-distro remove ubuntu, install ulang"
+    exit 1
+fi
+echo ">>> [PG] PostgreSQL berhasil start ✓"
 
 # --- (7) Buat role mac + database kasir_pos ---
 echo ">>> [PG] Buat role mac & database kasir_pos"
@@ -308,8 +343,7 @@ echo ""
 echo "Langkah menjalankan kasir-api:"
 echo "1. Masuk Ubuntu:  proot-distro login ubuntu"
 echo "2. Start PostgreSQL:  start-pg"
-echo "   (JANGAN pakai 'service postgresql start' — ownership root:root"
-echo "    tidak kompatibel dgn peer auth, wajib pakai start-pg)"
+echo "   (JANGAN pakai 'service postgresql start')"
 echo "3. Stop PostgreSQL:  stop-pg"
 echo "4. Jalankan kasir-api:  cd ke folder project, lalu go run ./cmd/..."
 echo "===================================================="
