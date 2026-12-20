@@ -69,6 +69,7 @@ func (h *ScanOCRHandler) ScanProductImage(c *fiber.Ctx) error {
     p.name,
     p.price,
     p.stock,
+    COALESCE(NULLIF(p.image_url, ''), (SELECT image_url FROM product_images pi WHERE pi.product_id = p.id AND pi.is_primary = TRUE LIMIT 1), '') AS image_url,
     ROUND(
         ((1 - (pe.embedding <=> $1::vector)) * 100)::numeric,
         2
@@ -76,7 +77,7 @@ func (h *ScanOCRHandler) ScanProductImage(c *fiber.Ctx) error {
 FROM product_embeddings pe
 JOIN products p ON p.id = pe.product_id
 WHERE p.deleted_at IS NULL
-  AND (pe.embedding <=> $1::vector) <= 0.15
+  AND (pe.embedding <=> $1::vector) <= 0.50
 ORDER BY pe.embedding <=> $1::vector
 LIMIT 5
 	`, vecStr)
@@ -91,12 +92,13 @@ LIMIT 5
 		Name                 string          `json:"name"`
 		Price                decimal.Decimal `json:"price"`
 		Stock                int             `json:"stock"`
+		ImageURL             string          `json:"image_url"`
 		SimilarityPercentage float64         `json:"similarity_percentage"`
 	}
 	candidates := make([]candidate, 0)
 	for rows.Next() {
 		var p candidate
-		if err := rows.Scan(&p.ID, &p.SKU, &p.Name, &p.Price, &p.Stock, &p.SimilarityPercentage); err != nil {
+		if err := rows.Scan(&p.ID, &p.SKU, &p.Name, &p.Price, &p.Stock, &p.ImageURL, &p.SimilarityPercentage); err != nil {
 			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
 		}
 		candidates = append(candidates, p)
