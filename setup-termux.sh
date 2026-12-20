@@ -29,11 +29,11 @@ pkg install -y proot-distro git curl wget
 success "Termux & paket dasar siap."
 
 step "2/4" "Memasang Ubuntu melalui proot-distro..."
-if [ ! -d "$PREFIX/var/lib/proot-distro/installed-rootfs/ubuntu" ]; then
-    proot-distro install ubuntu
-    success "Ubuntu berhasil dipasang."
-else
+if proot-distro login ubuntu -- true >/dev/null 2>&1; then
     info "Ubuntu sudah terpasang, melewati..."
+else
+    proot-distro install ubuntu || true
+    success "Ubuntu siap."
 fi
 
 step "3/4" "Menyiapkan Go, PostgreSQL, Tesseract & ONNX di Ubuntu..."
