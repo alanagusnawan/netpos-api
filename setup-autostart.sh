@@ -183,12 +183,13 @@ if [ -d "$APP_DIR_TERMUX/.git" ]; then
 fi
 
 say ">>> Menjalankan kasir-api di Ubuntu..."
-echo "=== $(date '+%F %T') start kasir-api ($INSIDE_DIR) ===" >> "$LOG"
+echo "=== $(date '+%F %T') start kasir-api ($INSIDE_DIR) ===" > "$LOG"
 
 # proot harus tetap hidup selama app jalan, jadi dijalankan di background
 # dari Termux. Argumen: $0=folder, $1=APP_ENV, $2=APP_CMD
 nohup proot-distro login ubuntu "${BIND_ARGS[@]}" -- bash -c '
 export PATH=$PATH:/usr/local/go/bin
+export LD_LIBRARY_PATH="/usr/local/lib:${LD_LIBRARY_PATH:-}"
 cd "$0" || { echo "Folder $0 tidak ada"; exit 1; }
 eval "$1"
 eval "exec $2"
@@ -350,6 +351,7 @@ fi
 echo ">>> Building binary kasir-api di Ubuntu..."
 proot-distro login ubuntu --bind "$APP_DIR:/workspace/app" -- bash -c '
 export PATH=$PATH:/usr/local/go/bin
+export LD_LIBRARY_PATH="/usr/local/lib:${LD_LIBRARY_PATH:-}"
 cd /workspace/app
 go build -o kasir-api ./cmd/api
 '
