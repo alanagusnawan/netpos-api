@@ -1,15 +1,21 @@
 #!/data/data/com.termux/files/usr/bin/bash
 # ====================================================================
-# Setup kasir-api di Termux (proot Ubuntu)  -- v6
+# Setup kasir-api di Termux (proot Ubuntu)  -- v7
 #
-# Perubahan v6 (dibanding v5):
-#   - start-pg sekarang mengecek server lewat pg_isready (koneksi
-#     sungguhan), bukan "pg_ctl status". Sebelumnya sisa postmaster.pid
-#     bikin start-pg bilang "sudah berjalan" padahal server mati.
-#   - start-pg otomatis membuang proses lama, postmaster.pid, dan file
-#     socket basi sebelum start.
-#   - Tambah perintah status-pg.
-#   - Pembuatan role & database menunggu server benar-benar siap.
+# Perubahan v7 (dibanding v6):
+#   - BUG: cluster hasil initdb yang dimatikan paksa (pkill -9 / Ctrl+C)
+#     di tengah jalan tetap punya pg_control, sehingga skrip menganggapnya
+#     "utuh". Akibatnya muncul: FATAL: database "postgres" does not exist
+#     (database postgres dibuat di langkah TERAKHIR initdb).
+#     Sekarang initdb yang sukses diberi penanda
+#     (<data>/.kasir_initdb_ok). Cluster tanpa penanda dianggap rusak dan
+#     dibuat ulang otomatis.
+#   - psql memakai -d template1 untuk membuat role/database, supaya tidak
+#     bergantung pada database "postgres".
+#
+# Perubahan v6 (tetap ada):
+#   - start-pg cek lewat pg_isready, bersihkan pid/socket basi
+#   - status-pg, stop-pg yang aman
 #
 # Perubahan v5 (tetap ada):
 #   - initdb dengan --no-sync dan (PG 18+) io_method=sync
@@ -244,7 +250,7 @@ if [ ! -f /usr/local/lib/libonnxruntime.so ]; then
 fi
 
 # ================================================================
-# POSTGRESQL (v6)
+# POSTGRESQL (v7)
 # ================================================================
 PG_VERSION=$(ls /usr/lib/postgresql/ 2>/dev/null | sort -V | tail -n1)
 if [ -z "$PG_VERSION" ]; then
@@ -255,6 +261,7 @@ PG_MAJOR="${PG_VERSION%%.*}"
 PG_BIN="/usr/lib/postgresql/${PG_VERSION}/bin"
 PG_DATA="/var/lib/postgresql/${PG_VERSION}/main"
 PG_ETC="/etc/postgresql/${PG_VERSION}/main"
+INITDB_OK="${PG_DATA}/.kasir_initdb_ok"
 echo ">>> [PG] Versi terdeteksi: ${PG_VERSION}"
 
 # Lokasi postgresql.conf
@@ -265,13 +272,20 @@ else
 fi
 
 # --- (1) Buat cluster kalau belum ada / rusak ---
-if [ -f "${PG_DATA}/global/pg_control" ] && [ -f "${PG_CONF}" ]; then
+# [v7] Cluster dianggap utuh HANYA kalau ada penanda initdb sukses.
+#      (pg_control sudah ada sebelum initdb selesai, jadi tidak cukup.)
+if [ -f "${INITDB_OK}" ] && [ -f "${PG_DATA}/global/pg_control" ] && [ -f "${PG_CONF}" ]; then
     echo ">>> [PG] Cluster sudah ada & utuh, dipakai ulang"
 else
-    echo ">>> [PG] Cluster belum ada / rusak -> buat baru dengan initdb"
+    if [ -d "${PG_DATA}" ] && [ -n "$(ls -A "${PG_DATA}" 2>/dev/null)" ]; then
+        echo ">>> [PG] Cluster lama tidak lengkap (initdb tidak selesai) -> dibuat ulang"
+    else
+        echo ">>> [PG] Cluster belum ada -> buat baru dengan initdb"
+    fi
     pkill -9 postgres 2>/dev/null || true
     pkill -9 initdb 2>/dev/null || true
     sleep 1
+    rm -f /var/run/postgresql/.s.PGSQL.5432* 2>/dev/null || true
     rm -rf "${PG_DATA}" "${PG_ETC}"
     mkdir -p "${PG_DATA}" /var/run/postgresql /var/log/postgresql
     chmod 700 "${PG_DATA}"
@@ -305,7 +319,7 @@ WRAPEOF
 
     INITDB_LOG=/tmp/initdb.log
     : > "${INITDB_LOG}"
-    echo ">>> [PG] Menjalankan initdb (bisa 2-10 menit di HP, mohon tunggu)"
+    echo ">>> [PG] Menjalankan initdb (bisa 2-10 menit di HP, JANGAN dihentikan)"
     echo "    Log lengkap: ${INITDB_LOG}"
 
     # shellcheck disable=SC2086
@@ -331,6 +345,8 @@ WRAPEOF
     if wait "${IPID}"; then
         echo ">>> [PG] initdb selesai ✓"
         tail -n 5 "${INITDB_LOG}"
+        # [v7] Penanda: initdb benar-benar sampai akhir
+        touch "${INITDB_OK}"
     else
         echo "!!! [PG] initdb gagal / timeout. 25 baris terakhir log:"
         tail -n 25 "${INITDB_LOG}"
@@ -387,8 +403,6 @@ PG_DATA="${PG_DATA}"
 PG_CONF="${PG_CONF}"
 ENVEOF
 
-# [v6] start-pg: cek lewat pg_isready (koneksi sungguhan), bersihkan
-#      sisa proses / postmaster.pid / socket basi sebelum start.
 cat > /usr/local/bin/start-pg << 'STARTEOF'
 #!/bin/bash
 . /usr/local/etc/kasir-pg.env
@@ -461,12 +475,16 @@ fi
 echo ">>> [PG] PostgreSQL berhasil start & siap menerima koneksi ✓"
 
 # --- (7) Buat role mac + database kasir_pos ---
+# [v7] -d template1: tidak bergantung pada database "postgres"
 echo ">>> [PG] Buat role mac & database kasir_pos"
-PSQL="${PG_BIN}/psql -U postgres -h /var/run/postgresql"
+PSQL="${PG_BIN}/psql -U postgres -h /var/run/postgresql -d template1"
 $PGRUN $PSQL -tc "SELECT 1 FROM pg_roles WHERE rolname='mac'" | grep -q 1 \
     || $PGRUN $PSQL -c "CREATE USER mac WITH SUPERUSER PASSWORD 'mac';"
 $PGRUN $PSQL -tc "SELECT 1 FROM pg_database WHERE datname='kasir_pos'" | grep -q 1 \
     || $PGRUN $PSQL -c "CREATE DATABASE kasir_pos OWNER mac;"
+
+echo ">>> [PG] Verifikasi koneksi ke kasir_pos"
+$PGRUN "${PG_BIN}/psql" -U mac -h /var/run/postgresql -d kasir_pos -tc "SELECT 'OK: kasir_pos siap' ;"
 
 echo "=== Setup Ubuntu selesai! ==="
 UBUNTU_SETUP_SCRIPT
