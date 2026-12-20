@@ -124,3 +124,70 @@ Langsung berjalan sebagai background service (`launchd` di macOS, `systemd` di L
   ```powershell
   .\installer\install.ps1 -Server
   ```
+
+
+---
+
+## Menjalankan di Android (Termux + Ubuntu) — Panduan dari Awal
+
+Panduan lengkap menjalankan `kasir-api` (Go, PostgreSQL, Tesseract OCR, dan ONNX Runtime) di HP Android mulai dari Termux baru terinstal.
+
+### 1. Persiapan Awal di Termux
+1. Install **Termux** (disarankan dari **F-Droid** atau GitHub Releases resmi, bukan Play Store).
+2. Buka Termux, lalu berikan izin akses penyimpanan HP:
+   ```bash
+   termux-setup-storage
+   ```
+   *(Tekan **Allow / Izinkan** jika muncul pop-up izin).*
+3. Update paket bawaan Termux dan install `git`:
+   ```bash
+   pkg update -y && pkg upgrade -y
+   pkg install -y git
+   ```
+
+### 2. Salin / Clone Proyek `kasir-api`
+- **Jika pakai Git:**
+  ```bash
+  git clone <URL_REPO_KASIR_API>
+  cd kasir-api
+  ```
+- **Jika menyalin folder dari PC ke penyimpanan HP (misal ke folder `Download/kasir-api`):**
+  ```bash
+  cp -r ~/storage/downloads/kasir-api ~/kasir-api
+  cd ~/kasir-api
+  ```
+
+### 3. Jalankan Skrip Setup Otomatis
+```bash
+chmod +x setup-termux.sh
+./setup-termux.sh
+```
+Skrip ini akan otomatis menginstal:
+- `proot-distro` + Ubuntu
+- Go 1.25.0 (`linux-arm64`)
+- PostgreSQL (beserta user `mac` dan database `kasir_pos`)
+- Tesseract OCR (`tesseract-ocr`, `tesseract-ocr-ind`, `tesseract-ocr-eng`)
+- ONNX Runtime (`libonnxruntime.so` untuk `linux-aarch64`)
+
+### 4. Konfigurasi `.env`
+Masuk ke Ubuntu, lalu pastikan file `.env` sudah ada dan sesuai:
+```bash
+proot-distro login ubuntu
+cd ~/kasir-api
+cp -n .env.example .env
+```
+Pastikan `DATABASE_URL` di `.env` mengarah ke database lokal:
+```env
+DATABASE_URL=postgres://mac:mac@localhost:5432/kasir_pos?sslmode=disable
+```
+
+### 5. Menjalankan Server `kasir-api`
+Setiap kali ingin menjalankan server di Termux:
+```bash
+proot-distro login ubuntu
+service postgresql start
+cd ~/kasir-api
+go run ./cmd/...
+```
+
+Server akan berjalan di port `8080` (bisa diakses dari HP itu sendiri di `http://localhost:8080` atau dari perangkat lain di Wi-Fi yang sama menggunakan IP lokal HP).
