@@ -1,27 +1,29 @@
 #!/data/data/com.termux/files/usr/bin/bash
 # ====================================================================
-# Setup kasir-api di Termux (proot Ubuntu)  -- v5
+# Setup kasir-api di Termux (proot Ubuntu)  -- v6
 #
-# Perubahan v5 (dibanding v4):
-#   - initdb sekarang dijalankan dengan --no-sync dan (PG 18+)
-#     io_method=sync LANGSUNG saat initdb, bukan sesudahnya.
-#   - initdb berjalan di background + ada "heartbeat" tiap 15 detik
-#     (kelihatan tahap terakhir & ukuran folder data), jadi bisa dibedakan
-#     "lambat" vs "macet".
-#   - Timeout initdb dinaikkan jadi 900 detik (HP bisa lambat).
-#   - Log lengkap initdb disimpan di /tmp/initdb.log (di dalam Ubuntu).
-#   - Opsi USE_NO_SECCOMP=1 (lihat catatan di bawah) kalau masih macet.
+# Perubahan v6 (dibanding v5):
+#   - start-pg sekarang mengecek server lewat pg_isready (koneksi
+#     sungguhan), bukan "pg_ctl status". Sebelumnya sisa postmaster.pid
+#     bikin start-pg bilang "sudah berjalan" padahal server mati.
+#   - start-pg otomatis membuang proses lama, postmaster.pid, dan file
+#     socket basi sebelum start.
+#   - Tambah perintah status-pg.
+#   - Pembuatan role & database menunggu server benar-benar siap.
+#
+# Perubahan v5 (tetap ada):
+#   - initdb dengan --no-sync dan (PG 18+) io_method=sync
+#   - initdb di background + heartbeat, log di /tmp/initdb.log
+#   - Opsi USE_NO_SECCOMP=1 kalau initdb macet
 #
 # Pemakaian:
 #   bash setup-kasir.sh
-#   USE_NO_SECCOMP=1 bash setup-kasir.sh    # kalau initdb masih macet
+#   USE_NO_SECCOMP=1 bash setup-kasir.sh
 # ====================================================================
 set -e
 
 USE_NO_SECCOMP="${USE_NO_SECCOMP:-0}"
 if [ "$USE_NO_SECCOMP" = "1" ]; then
-    # Dibaca oleh proot (bukan oleh Ubuntu). Mematikan seccomp acceleration,
-    # lebih lambat tapi sering menyelesaikan proses yang menggantung.
     export PROOT_NO_SECCOMP=1
     echo ">>> PROOT_NO_SECCOMP=1 aktif"
 fi
@@ -50,12 +52,10 @@ set -e
 export DEBIAN_FRONTEND=noninteractive
 
 # Opsi dpkg supaya tidak pernah bertanya soal file konfigurasi
-# (kalau bertanya, dia akan "memakan" isi skrip dari stdin)
 APT_OPTS="-o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold"
 
 # ================================================================
 # Matikan pembuatan cluster otomatis oleh apt.
-# Cluster kita buat sendiri dengan initdb di bawah.
 # ================================================================
 echo ">>> Nonaktifkan auto-create cluster PostgreSQL dari apt"
 mkdir -p /etc/postgresql-common
@@ -84,7 +84,6 @@ fi
 # ================================================================
 # LD_PRELOAD LIBRARY
 # Membuat proses PostgreSQL mengira dia berjalan sebagai uid 1000
-# (bukan root), karena PostgreSQL menolak berjalan sebagai root.
 # ================================================================
 echo ">>> Build LD_PRELOAD library..."
 mkdir -p /usr/local/lib
@@ -245,13 +244,7 @@ if [ ! -f /usr/local/lib/libonnxruntime.so ]; then
 fi
 
 # ================================================================
-# POSTGRESQL (v5)
-#   - wrapper postgres + salinan initdb: melewati tebakan
-#     shared_buffers/max_connections yang menggantung di proot
-#     (karena itu di layar tertulis 100 / 128MB; itu hanya hasil tebakan,
-#     nilai asli dipaksa lewat --set dan blok PROOT-OVERRIDE)
-#   - v5: --no-sync + io_method=sync (PG 18+) langsung saat initdb
-#   - v5: initdb di background dengan heartbeat + log
+# POSTGRESQL (v6)
 # ================================================================
 PG_VERSION=$(ls /usr/lib/postgresql/ 2>/dev/null | sort -V | tail -n1)
 if [ -z "$PG_VERSION" ]; then
@@ -305,7 +298,6 @@ WRAPEOF
         INITDB_SHARE="-L /usr/share/postgresql/${PG_VERSION}"
     fi
 
-    # Argumen tambahan tergantung versi
     EXTRA_SET=""
     if [ "${PG_MAJOR}" -ge 18 ] 2>/dev/null; then
         EXTRA_SET="--set=io_method=sync"
@@ -327,7 +319,6 @@ WRAPEOF
         ${EXTRA_SET} < /dev/null > "${INITDB_LOG}" 2>&1 &
     IPID=$!
 
-    # Heartbeat: tampilkan tahap terakhir + ukuran folder data
     while kill -0 "${IPID}" 2>/dev/null; do
         sleep 15
         if kill -0 "${IPID}" 2>/dev/null; then
@@ -387,7 +378,7 @@ host    all             all             127.0.0.1/32            trust
 host    all             all             ::1/128                 trust
 HBAEOF
 
-# --- (5) Simpan path ke file env + wrapper start-pg / stop-pg ---
+# --- (5) Simpan path ke file env + wrapper start-pg / stop-pg / status-pg ---
 mkdir -p /usr/local/etc
 cat > /usr/local/etc/kasir-pg.env << ENVEOF
 PG_VERSION="${PG_VERSION}"
@@ -396,16 +387,24 @@ PG_DATA="${PG_DATA}"
 PG_CONF="${PG_CONF}"
 ENVEOF
 
+# [v6] start-pg: cek lewat pg_isready (koneksi sungguhan), bersihkan
+#      sisa proses / postmaster.pid / socket basi sebelum start.
 cat > /usr/local/bin/start-pg << 'STARTEOF'
 #!/bin/bash
-set -e
 . /usr/local/etc/kasir-pg.env
 mkdir -p /var/run/postgresql /var/log/postgresql
 export LD_PRELOAD=/usr/local/lib/nonroot.so
-if "${PG_BIN}/pg_ctl" -D "${PG_DATA}" status >/dev/null 2>&1; then
+
+if "${PG_BIN}/pg_isready" -h /var/run/postgresql -q; then
     echo "PostgreSQL sudah berjalan"
     exit 0
 fi
+
+# Server tidak merespons: buang sisa proses & file basi
+pkill -9 -x postgres 2>/dev/null || true
+sleep 1
+rm -f "${PG_DATA}/postmaster.pid" /var/run/postgresql/.s.PGSQL.5432*
+
 exec "${PG_BIN}/pg_ctl" -D "${PG_DATA}" -o "-c config_file=${PG_CONF}" \
     -l /var/log/postgresql/postgresql.log -w -t 60 start
 STARTEOF
@@ -413,12 +412,24 @@ chmod +x /usr/local/bin/start-pg
 
 cat > /usr/local/bin/stop-pg << 'STOPEOF'
 #!/bin/bash
-set -e
 . /usr/local/etc/kasir-pg.env
 export LD_PRELOAD=/usr/local/lib/nonroot.so
+if ! "${PG_BIN}/pg_isready" -h /var/run/postgresql -q; then
+    echo "PostgreSQL memang tidak berjalan"
+    rm -f "${PG_DATA}/postmaster.pid" /var/run/postgresql/.s.PGSQL.5432*
+    exit 0
+fi
 "${PG_BIN}/pg_ctl" -D "${PG_DATA}" -w -t 30 stop -m fast
 STOPEOF
 chmod +x /usr/local/bin/stop-pg
+
+cat > /usr/local/bin/status-pg << 'STATEOF'
+#!/bin/bash
+. /usr/local/etc/kasir-pg.env
+export LD_PRELOAD=/usr/local/lib/nonroot.so
+"${PG_BIN}/pg_isready" -h /var/run/postgresql
+STATEOF
+chmod +x /usr/local/bin/status-pg
 
 # --- (6) Start PG dengan diagnosa ---
 echo ">>> [PG] Start PostgreSQL via start-pg"
@@ -429,11 +440,25 @@ if ! /usr/local/bin/start-pg < /dev/null; then
     echo "Kemungkinan penyebab & solusi:"
     echo "  - shared_buffers masih terlalu besar -> turunkan ke 8MB di ${PG_CONF}"
     echo "      (ubah baris shared_buffers di blok PROOT-OVERRIDE)"
-    echo "  - proses postgres lama nyangkut -> pkill -9 postgres"
     echo "  - cluster rusak -> hapus ${PG_DATA} lalu jalankan skrip ini lagi"
     exit 1
 fi
-echo ">>> [PG] PostgreSQL berhasil start ✓"
+
+# Tunggu sampai benar-benar menerima koneksi (maks 30 detik)
+READY=0
+for i in $(seq 1 30); do
+    if $PGRUN "${PG_BIN}/pg_isready" -h /var/run/postgresql -q; then
+        READY=1
+        break
+    fi
+    sleep 1
+done
+if [ "$READY" != "1" ]; then
+    echo "!!! [PG] Server start tapi tidak menerima koneksi. Log:"
+    tail -50 /var/log/postgresql/postgresql.log 2>/dev/null || true
+    exit 1
+fi
+echo ">>> [PG] PostgreSQL berhasil start & siap menerima koneksi ✓"
 
 # --- (7) Buat role mac + database kasir_pos ---
 echo ">>> [PG] Buat role mac & database kasir_pos"
@@ -454,6 +479,7 @@ echo "Langkah menjalankan kasir-api:"
 echo "1. Masuk Ubuntu:  proot-distro login ubuntu"
 echo "2. Start PostgreSQL:  start-pg"
 echo "   (JANGAN pakai 'service postgresql start')"
-echo "3. Stop PostgreSQL:  stop-pg"
-echo "4. Jalankan kasir-api:  cd ke folder project, lalu go run ./cmd/..."
+echo "3. Cek status:  status-pg"
+echo "4. Stop PostgreSQL:  stop-pg"
+echo "5. Jalankan kasir-api:  cd ke folder project, lalu go run ./cmd/..."
 echo "===================================================="
