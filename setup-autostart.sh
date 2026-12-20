@@ -1,16 +1,23 @@
 #!/data/data/com.termux/files/usr/bin/bash
 # ====================================================================
-# Auto-start kasir-api  -- jalankan SEKALI di Termux
+# Auto-start kasir-api  -- v2  (jalankan di Termux; aman diulang)
 #
-# Hasil setelah skrip ini dijalankan:
+# Perubahan v2:
+#   - BUG: kasir-up mencari project di /root/netpos-api DALAM Ubuntu,
+#     padahal project ada di Termux (~/netpos-api). Sekarang kasir-up
+#     mendeteksi lokasi project otomatis:
+#       1) folder Termux  (APP_DIR_TERMUX, default ~/netpos-api)
+#          -> di-"bind" ke /workspace/app di dalam Ubuntu
+#       2) folder di dalam Ubuntu (APP_DIR, default /root/netpos-api)
+#     Kalau keduanya tidak ada, pesan error menunjukkan kedua lokasi.
+#   - Pengaturan lama di ~/.kasir/autostart.conf tetap dipakai; baris
+#     APP_DIR_TERMUX ditambahkan otomatis kalau belum ada.
+#
+# Hasil:
 #   1. Device menyala  -> Termux jalan otomatis (butuh app Termux:Boot)
 #                         -> PostgreSQL + kasir-api otomatis hidup
 #   2. Termux dibuka   -> PostgreSQL + kasir-api otomatis hidup
-#                         (kalau sudah hidup, tidak dijalankan dua kali)
 #   3. Perintah manual:  kasir-up | kasir-down | kasir-status | kasir-log
-#
-# Pengaturan (folder project & perintah menjalankan app) ada di:
-#   ~/.kasir/autostart.conf
 #
 # Pemakaian:
 #   bash setup-autostart.sh
@@ -25,11 +32,20 @@ echo "=== 1. Pastikan paket dasar terpasang ==="
 pkg install -y termux-tools procps >/dev/null 2>&1 || true
 
 # --------------------------------------------------------------------
-# 2. File pengaturan (tidak menimpa kalau sudah ada)
+# 2. File pengaturan
 # --------------------------------------------------------------------
 echo "=== 2. File pengaturan ==="
 if [ -f "$CONF" ]; then
-    echo ">>> $CONF sudah ada, tidak ditimpa"
+    echo ">>> $CONF sudah ada, isi lama dipertahankan"
+    if ! grep -q '^APP_DIR_TERMUX=' "$CONF"; then
+        cat >> "$CONF" << 'ADDEOF'
+
+# [v2] Folder project DI TERMUX. Kalau folder ini ada, dipakai lebih dulu
+# (di-bind ke /workspace/app di dalam Ubuntu).
+APP_DIR_TERMUX="$HOME/netpos-api"
+ADDEOF
+        echo ">>> Baris APP_DIR_TERMUX ditambahkan ke $CONF"
+    fi
 else
 cat > "$CONF" << 'CONFEOF'
 # ============================================================
@@ -39,10 +55,15 @@ cat > "$CONF" << 'CONFEOF'
 # 1 = jalankan kasir-api otomatis, 0 = hanya PostgreSQL
 APP_AUTOSTART=1
 
-# Folder project DI DALAM Ubuntu (proot)
+# Folder project DI TERMUX. Kalau folder ini ada, dipakai lebih dulu
+# (di-bind ke /workspace/app di dalam Ubuntu).
+APP_DIR_TERMUX="$HOME/netpos-api"
+
+# Cadangan: folder project DI DALAM Ubuntu (dipakai kalau folder
+# Termux di atas tidak ada)
 APP_DIR="/root/netpos-api"
 
-# Perintah menjalankan app (dijalankan di dalam APP_DIR di Ubuntu).
+# Perintah menjalankan app (dijalankan di dalam folder project, di Ubuntu).
 # 'go' sudah ada di PATH. Contoh:
 #   APP_CMD="go run ./cmd/..."          (compile tiap start, lambat)
 #   APP_CMD="./kasir-api"               (binary hasil: go build -o kasir-api ./cmd/...)
@@ -59,7 +80,7 @@ CONFEOF
 fi
 
 # --------------------------------------------------------------------
-# 3. kasir-up : nyalakan semua (aman dipanggil berulang)
+# 3. kasir-up / kasir-down / kasir-status / kasir-log
 # --------------------------------------------------------------------
 echo "=== 3. Perintah kasir-up / kasir-down / kasir-status / kasir-log ==="
 cat > "$PREFIX/bin/kasir-up" << 'UPEOF'
@@ -71,11 +92,13 @@ mkdir -p "$STATE"
 [ -f "$CONF" ] && . "$CONF"
 
 APP_AUTOSTART="${APP_AUTOSTART:-1}"
+APP_DIR_TERMUX="${APP_DIR_TERMUX:-$HOME/netpos-api}"
 APP_DIR="${APP_DIR:-/root/netpos-api}"
 APP_CMD="${APP_CMD:-go run ./cmd/...}"
 APP_ENV="${APP_ENV:-}"
 PG_WAIT="${PG_WAIT:-40}"
 
+UBUNTU_ROOT="$PREFIX/var/lib/proot-distro/installed-rootfs/ubuntu"
 LOG="$STATE/kasir-api.log"
 PIDF="$STATE/kasir-api.pid"
 LOCK="$STATE/up.lock"
@@ -126,17 +149,35 @@ if [ -f "$PIDF" ] && kill -0 "$(cat "$PIDF" 2>/dev/null)" 2>/dev/null; then
     exit 0
 fi
 
-say ">>> Menjalankan kasir-api di Ubuntu ($APP_DIR)..."
-echo "=== $(date '+%F %T') start kasir-api ===" >> "$LOG"
+# Tentukan lokasi project
+BIND_ARGS=()
+if [ -d "$APP_DIR_TERMUX" ]; then
+    mkdir -p "$UBUNTU_ROOT/workspace/app"
+    BIND_ARGS=(--bind "$APP_DIR_TERMUX:/workspace/app")
+    INSIDE_DIR="/workspace/app"
+    say ">>> Project: $APP_DIR_TERMUX (Termux) -> $INSIDE_DIR (Ubuntu)"
+elif [ -d "$UBUNTU_ROOT$APP_DIR" ]; then
+    INSIDE_DIR="$APP_DIR"
+    say ">>> Project: $APP_DIR (di dalam Ubuntu)"
+else
+    say "!!! Folder project tidak ditemukan. Sudah dicek:"
+    say "      Termux : $APP_DIR_TERMUX"
+    say "      Ubuntu : $APP_DIR"
+    say "    Perbaiki APP_DIR_TERMUX / APP_DIR di: nano ~/.kasir/autostart.conf"
+    exit 1
+fi
+
+say ">>> Menjalankan kasir-api di Ubuntu..."
+echo "=== $(date '+%F %T') start kasir-api ($INSIDE_DIR) ===" >> "$LOG"
 
 # proot harus tetap hidup selama app jalan, jadi dijalankan di background
-# dari Termux. Argumen: $0=APP_DIR, $1=APP_ENV, $2=APP_CMD
-nohup proot-distro login ubuntu -- bash -c '
+# dari Termux. Argumen: $0=folder, $1=APP_ENV, $2=APP_CMD
+nohup proot-distro login ubuntu "${BIND_ARGS[@]}" -- bash -c '
 export PATH=$PATH:/usr/local/go/bin
 cd "$0" || { echo "Folder $0 tidak ada"; exit 1; }
 eval "$1"
 eval "exec $2"
-' "$APP_DIR" "$APP_ENV" "$APP_CMD" >> "$LOG" 2>&1 &
+' "$INSIDE_DIR" "$APP_ENV" "$APP_CMD" >> "$LOG" 2>&1 &
 echo $! > "$PIDF"
 
 sleep 4
@@ -258,10 +299,11 @@ echo "     Baterai > pilih 'Tanpa batasan' (Unrestricted)."
 echo "     Di HP tertentu (Xiaomi, Oppo, Vivo, Samsung) juga aktifkan"
 echo "     'Mulai otomatis' / 'Auto-start' untuk keduanya."
 echo "  4. Kunci Termux di layar Recent Apps agar tidak dibersihkan."
+echo "  (Catatan: 'Termux:Boot' itu nama aplikasi, bukan perintah terminal.)"
 echo ""
 echo "PERIKSA PENGATURAN:"
 echo "  nano ~/.kasir/autostart.conf"
-echo "  (pastikan APP_DIR dan APP_CMD sesuai project-mu)"
+echo "  (pastikan APP_DIR_TERMUX dan APP_CMD sesuai project-mu)"
 echo ""
 echo "PERINTAH:"
 echo "  kasir-up      nyalakan semua"
