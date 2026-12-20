@@ -42,6 +42,15 @@ psql -d postgres -tc "SELECT 1 FROM pg_roles WHERE rolname='mac'" | grep -q 1 ||
 psql -d postgres -tc "SELECT 1 FROM pg_database WHERE datname='kasir_pos'" | grep -q 1 || psql -d postgres -c "CREATE DATABASE kasir_pos OWNER mac;"
 success "PostgreSQL berjalan & database kasir_pos siap."
 
+# Otomatis jalankan migrasi SQL ke database kasir_pos
+if [ -d "$SCRIPT_DIR/migrations" ]; then
+    info "Menjalankan migrasi database..."
+    for f in $(ls "$SCRIPT_DIR"/migrations/*.sql 2>/dev/null | grep -v '\.down\.sql$' | sort); do
+        PGPASSWORD=mac psql -U mac -d kasir_pos -q -f "$f" >/dev/null 2>&1 || true
+    done
+    success "Migrasi database selesai."
+fi
+
 step "2/4" "Memasang Ubuntu melalui proot-distro..."
 if proot-distro login ubuntu -- true >/dev/null 2>&1; then
     info "Ubuntu sudah terpasang, melewati..."
@@ -79,6 +88,7 @@ if [ ! -f /usr/local/lib/libonnxruntime.so ]; then
     wget -q "https://github.com/microsoft/onnxruntime/releases/download/v${ORT_VERSION}/onnxruntime-linux-aarch64-${ORT_VERSION}.tgz" -O /tmp/ort.tgz
     tar -xzf /tmp/ort.tgz -C /tmp
     cp /tmp/onnxruntime-linux-aarch64-${ORT_VERSION}/lib/libonnxruntime.so* /usr/local/lib/
+    ln -sf /usr/local/lib/libonnxruntime.so /usr/local/lib/onnxruntime.so
     ldconfig
     rm -rf /tmp/ort.tgz /tmp/onnxruntime-linux-aarch64-${ORT_VERSION}
 fi

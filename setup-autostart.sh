@@ -199,7 +199,8 @@ sleep 4
 if kill -0 "$(cat "$PIDF")" 2>/dev/null; then
     say "    kasir-api berjalan (PID $(cat "$PIDF")) ✓"
     PORT="${APP_PORT:-8080}"
-    WIFI_IP=$(ip -4 addr show wlan0 2>/dev/null | awk '/inet / {print $2}' | cut -d/ -f1 | head -n1)
+    WIFI_IP=$(ip route get 1.1.1.1 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="src") print $(i+1)}' | head -n1)
+    [ -z "$WIFI_IP" ] && WIFI_IP=$(ip -4 addr show wlan0 2>/dev/null | awk '/inet / {print $2}' | cut -d/ -f1 | head -n1)
     say "    Local URL : http://127.0.0.1:$PORT"
     [ -n "$WIFI_IP" ] && say "    Wi-Fi URL : http://$WIFI_IP:$PORT"
     say "    Log: kasir-log"
@@ -362,7 +363,8 @@ chmod +x "$PREFIX/bin/kasir-build"
 cat > "$PREFIX/bin/kasir-health" << 'HLTEOF'
 #!/data/data/com.termux/files/usr/bin/bash
 PORT="${APP_PORT:-8080}"
-IP=$(ip -4 addr show wlan0 2>/dev/null | awk '/inet / {print $2}' | cut -d/ -f1 | head -n1)
+IP=$(ip route get 1.1.1.1 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="src") print $(i+1)}' | head -n1)
+[ -z "$IP" ] && IP=$(ip -4 addr show wlan0 2>/dev/null | awk '/inet / {print $2}' | cut -d/ -f1 | head -n1)
 echo ">>> Local URL : http://127.0.0.1:$PORT"
 [ -n "$IP" ] && echo ">>> Wi-Fi URL : http://$IP:$PORT"
 if curl -fsS "http://127.0.0.1:$PORT/health" >/dev/null 2>&1; then
