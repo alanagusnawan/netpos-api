@@ -23,10 +23,24 @@ echo "│       NetPOS • Termux Auto-Setup (Android)       │"
 echo "└──────────────────────────────────────────────────┘"
 echo -e "${RESET}"
 
-step "1/4" "Memperbarui Termux & memasang paket dasar..."
+step "1/4" "Memperbarui Termux & memasang paket dasar + PostgreSQL..."
 pkg update -y && pkg upgrade -y
-pkg install -y proot-distro git curl wget
-success "Termux & paket dasar siap."
+pkg install -y proot-distro git curl wget postgresql
+success "Termux, PostgreSQL & paket dasar siap."
+
+# Setup PostgreSQL native di Termux (menghindari bug ownership proot)
+PGDATA="$PREFIX/var/lib/postgresql"
+if [ ! -f "$PGDATA/PG_VERSION" ]; then
+    info "Menginisialisasi database PostgreSQL di Termux..."
+    mkdir -p "$PGDATA"
+    initdb "$PGDATA" >/dev/null
+fi
+if ! pg_ctl -D "$PGDATA" status >/dev/null 2>&1; then
+    pg_ctl -D "$PGDATA" -l "$PGDATA/logfile" start
+fi
+psql -d postgres -tc "SELECT 1 FROM pg_roles WHERE rolname='mac'" | grep -q 1 || psql -d postgres -c "CREATE USER mac WITH SUPERUSER PASSWORD 'mac';"
+psql -d postgres -tc "SELECT 1 FROM pg_database WHERE datname='kasir_pos'" | grep -q 1 || psql -d postgres -c "CREATE DATABASE kasir_pos OWNER mac;"
+success "PostgreSQL berjalan & database kasir_pos siap."
 
 step "2/4" "Memasang Ubuntu melalui proot-distro..."
 if proot-distro login ubuntu -- true >/dev/null 2>&1; then
@@ -44,7 +58,6 @@ export DEBIAN_FRONTEND=noninteractive
 apt-get update -y
 apt-get install -y \
     curl wget git build-essential \
-    postgresql postgresql-contrib \
     tesseract-ocr tesseract-ocr-ind tesseract-ocr-eng \
     ca-certificates
 
@@ -70,22 +83,8 @@ if [ ! -f /usr/local/lib/libonnxruntime.so ]; then
     rm -rf /tmp/ort.tgz /tmp/onnxruntime-linux-aarch64-${ORT_VERSION}
 fi
 
-# Perbaiki ownership & buat cluster PostgreSQL jika initdb gagal di proot
-chown -R postgres:postgres /var/lib/postgresql /etc/postgresql /var/log/postgresql 2>/dev/null || true
-if [ -z "$(pg_lsclusters -h 2>/dev/null)" ]; then
-    PG_VER=$(ls /usr/lib/postgresql/ 2>/dev/null | sort -V | tail -n1)
-    if [ -n "$PG_VER" ]; then
-        echo "  ➜ Membuat cluster PostgreSQL $PG_VER main..."
-        pg_createcluster "$PG_VER" main --start || true
-    fi
-fi
-
-# Start PostgreSQL & buat database kasir_pos
-service postgresql start
-su - postgres -c "psql -tc \"SELECT 1 FROM pg_roles WHERE rolname='\''mac'\''\" | grep -q 1 || psql -c \"CREATE USER mac WITH SUPERUSER PASSWORD '\''mac'\'';\""
-su - postgres -c "psql -tc \"SELECT 1 FROM pg_database WHERE datname='\''kasir_pos'\''\" | grep -q 1 || psql -c \"CREATE DATABASE kasir_pos OWNER mac;\""
 '
-success "Environment Ubuntu (Go, PostgreSQL, Tesseract, ONNX) siap."
+success "Environment Ubuntu (Go, Tesseract, ONNX) siap."
 
 # Otomatis siapkan .env & DATABASE_URL
 ENV_FILE="$SCRIPT_DIR/.env"
