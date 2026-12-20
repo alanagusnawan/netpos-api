@@ -29,7 +29,7 @@ pkg install -y proot-distro git curl wget
 success "Termux & paket dasar siap."
 
 step "2/4" "Memasang Ubuntu melalui proot-distro..."
-if ! proot-distro list | grep -q "ubuntu.*installed"; then
+if [ ! -d "$PREFIX/var/lib/proot-distro/installed-rootfs/ubuntu" ]; then
     proot-distro install ubuntu
     success "Ubuntu berhasil dipasang."
 else
