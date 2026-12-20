@@ -1,5 +1,30 @@
 #!/data/data/com.termux/files/usr/bin/bash
+# ====================================================================
+# Setup kasir-api di Termux (proot Ubuntu)  -- v5
+#
+# Perubahan v5 (dibanding v4):
+#   - initdb sekarang dijalankan dengan --no-sync dan (PG 18+)
+#     io_method=sync LANGSUNG saat initdb, bukan sesudahnya.
+#   - initdb berjalan di background + ada "heartbeat" tiap 15 detik
+#     (kelihatan tahap terakhir & ukuran folder data), jadi bisa dibedakan
+#     "lambat" vs "macet".
+#   - Timeout initdb dinaikkan jadi 900 detik (HP bisa lambat).
+#   - Log lengkap initdb disimpan di /tmp/initdb.log (di dalam Ubuntu).
+#   - Opsi USE_NO_SECCOMP=1 (lihat catatan di bawah) kalau masih macet.
+#
+# Pemakaian:
+#   bash setup-kasir.sh
+#   USE_NO_SECCOMP=1 bash setup-kasir.sh    # kalau initdb masih macet
+# ====================================================================
 set -e
+
+USE_NO_SECCOMP="${USE_NO_SECCOMP:-0}"
+if [ "$USE_NO_SECCOMP" = "1" ]; then
+    # Dibaca oleh proot (bukan oleh Ubuntu). Mematikan seccomp acceleration,
+    # lebih lambat tapi sering menyelesaikan proses yang menggantung.
+    export PROOT_NO_SECCOMP=1
+    echo ">>> PROOT_NO_SECCOMP=1 aktif"
+fi
 
 echo "=== 1. Update Termux & Install proot-distro ==="
 pkg update -y && pkg upgrade -y
@@ -29,9 +54,8 @@ export DEBIAN_FRONTEND=noninteractive
 APT_OPTS="-o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold"
 
 # ================================================================
-# [v3] Matikan pembuatan cluster otomatis oleh apt.
-# Cluster bawaan apt dibuat dengan setting default dan sering
-# hang / gagal di proot. Cluster kita buat sendiri di bawah.
+# Matikan pembuatan cluster otomatis oleh apt.
+# Cluster kita buat sendiri dengan initdb di bawah.
 # ================================================================
 echo ">>> Nonaktifkan auto-create cluster PostgreSQL dari apt"
 mkdir -p /etc/postgresql-common
@@ -58,7 +82,7 @@ else
 fi
 
 # ================================================================
-# LD_PRELOAD LIBRARY (tidak berubah)
+# LD_PRELOAD LIBRARY
 # Membuat proses PostgreSQL mengira dia berjalan sebagai uid 1000
 # (bukan root), karena PostgreSQL menolak berjalan sebagai root.
 # ================================================================
@@ -181,12 +205,10 @@ gcc -shared -fPIC -O2 -o /usr/local/lib/nonroot.so /usr/local/lib/nonroot.c -ldl
 chmod 755 /usr/local/lib/nonroot.so
 echo ">>> LD_PRELOAD library built: /usr/local/lib/nonroot.so"
 
-# [v3] LD_PRELOAD TIDAK lagi di-export global. Hanya dipakai lewat
-#      $PGRUN untuk perintah PostgreSQL (initdb, pg_ctl, postgres).
+# LD_PRELOAD TIDAK di-export global. Hanya dipakai lewat $PGRUN.
 PGRUN="env LD_PRELOAD=/usr/local/lib/nonroot.so"
 
-# [v3] initdb butuh entri /etc/passwd untuk uid palsu 1000.
-#      (pg_createcluster gagal tanpa ini: "invalid group ''")
+# initdb butuh entri /etc/passwd untuk uid palsu 1000.
 if ! getent passwd 1000 >/dev/null 2>&1; then
     echo ">>> Buat user dummy uid 1000 (dibutuhkan initdb)"
     useradd -u 1000 -M -d /nonexistent -s /usr/sbin/nologin pgfake 2>/dev/null \
@@ -196,8 +218,6 @@ fi
 # ================================================================
 # GO 1.25 (ARM64)
 # ================================================================
-# [v3] cek file langsung, bukan 'command -v go' (PATH belum berisi
-#      /usr/local/go/bin di shell non-interaktif -> download ulang terus)
 if [ ! -x /usr/local/go/bin/go ]; then
     echo ">>> Download Go 1.25.0..."
     wget -q https://go.dev/dl/go1.25.0.linux-arm64.tar.gz -O /tmp/go.tar.gz
@@ -225,34 +245,26 @@ if [ ! -f /usr/local/lib/libonnxruntime.so ]; then
 fi
 
 # ================================================================
-# POSTGRESQL  (v3)
-# Perubahan vs versi sebelumnya:
-#   - BUG UTAMA: dynamic_shared_memory_type=none sudah dihapus sejak
-#     PostgreSQL 11. Di PG 18 nilai itu bikin initdb GAGAL dan
-#     cluster dihapus -> "No PostgreSQL clusters exist".
-#     Diganti dengan mmap (aman untuk proot, tidak butuh /dev/shm).
-#   - pg_createcluster diganti initdb langsung di bawah LD_PRELOAD
-#     (pg_createcluster gagal karena uid palsu tidak punya entri passwd)
-#   - Config tidak lagi diedit pakai sed; override ditambahkan di
-#     akhir postgresql.conf (nilai terakhir yang dipakai PostgreSQL)
-#   - Versi PG dideteksi dari /usr/lib/postgresql (bukan /etc)
-#   - [v4] initdb menggantung di 'selecting default "shared_buffers"'
-#     (tebakan otomatis lewat "postgres --check" macet di proot).
-#     Dilewati lewat wrapper postgres + salinan initdb (lihat bawah).
-#   - [v4] PG 18+: io_method = sync
+# POSTGRESQL (v5)
+#   - wrapper postgres + salinan initdb: melewati tebakan
+#     shared_buffers/max_connections yang menggantung di proot
+#     (karena itu di layar tertulis 100 / 128MB; itu hanya hasil tebakan,
+#     nilai asli dipaksa lewat --set dan blok PROOT-OVERRIDE)
+#   - v5: --no-sync + io_method=sync (PG 18+) langsung saat initdb
+#   - v5: initdb di background dengan heartbeat + log
 # ================================================================
 PG_VERSION=$(ls /usr/lib/postgresql/ 2>/dev/null | sort -V | tail -n1)
 if [ -z "$PG_VERSION" ]; then
     echo "!!! [PG] Binary PostgreSQL tidak ditemukan di /usr/lib/postgresql"
     exit 1
 fi
+PG_MAJOR="${PG_VERSION%%.*}"
 PG_BIN="/usr/lib/postgresql/${PG_VERSION}/bin"
 PG_DATA="/var/lib/postgresql/${PG_VERSION}/main"
 PG_ETC="/etc/postgresql/${PG_VERSION}/main"
 echo ">>> [PG] Versi terdeteksi: ${PG_VERSION}"
 
-# Lokasi postgresql.conf: layout Debian (/etc) kalau cluster lama masih ada,
-# selain itu di dalam data dir (layout bawaan initdb).
+# Lokasi postgresql.conf
 if [ -f "${PG_DATA}/global/pg_control" ] && [ -f "${PG_ETC}/postgresql.conf" ]; then
     PG_CONF="${PG_ETC}/postgresql.conf"
 else
@@ -260,24 +272,19 @@ else
 fi
 
 # --- (1) Buat cluster kalau belum ada / rusak ---
-# pg_control = file terakhir yang ditulis initdb, jadi penanda cluster utuh
 if [ -f "${PG_DATA}/global/pg_control" ] && [ -f "${PG_CONF}" ]; then
     echo ">>> [PG] Cluster sudah ada & utuh, dipakai ulang"
 else
     echo ">>> [PG] Cluster belum ada / rusak -> buat baru dengan initdb"
     pkill -9 postgres 2>/dev/null || true
+    pkill -9 initdb 2>/dev/null || true
     sleep 1
     rm -rf "${PG_DATA}" "${PG_ETC}"
     mkdir -p "${PG_DATA}" /var/run/postgresql /var/log/postgresql
     chmod 700 "${PG_DATA}"
     PG_CONF="${PG_DATA}/postgresql.conf"
 
-    # [v4] initdb menebak max_connections & shared_buffers dengan menjalankan
-    #      "postgres --check" berkali-kali. Di proot proses ini MENGGANTUNG
-    #      (berhenti di: selecting default "shared_buffers" ...).
-    #      --set TIDAK melewati tebakan itu. Solusi: salin initdb ke folder
-    #      sendiri bersama wrapper "postgres" yang langsung sukses untuk
-    #      --check / -x0, dan meneruskan perintah lain ke postgres asli.
+    # Wrapper "postgres": langsung sukses untuk --check / -x0
     PG_WRAP="/usr/lib/postgresql/${PG_VERSION}/binwrap"
     rm -rf "${PG_WRAP}"
     mkdir -p "${PG_WRAP}"
@@ -293,20 +300,51 @@ exec ${PG_BIN}/postgres "\$@"
 WRAPEOF
     chmod +x "${PG_WRAP}/initdb" "${PG_WRAP}/postgres"
 
-    # initdb hasil salinan tidak bisa menebak lokasi folder share -> beri -L
     INITDB_SHARE=""
     if [ -d "/usr/share/postgresql/${PG_VERSION}" ]; then
         INITDB_SHARE="-L /usr/share/postgresql/${PG_VERSION}"
     fi
 
-    if ! $PGRUN timeout 180 "${PG_WRAP}/initdb" ${INITDB_SHARE} \
-            -D "${PG_DATA}" -U postgres -E UTF8 --locale=C.UTF-8 --auth=trust \
-            --set=shared_buffers=16MB \
-            --set=max_connections=20 \
-            --set=dynamic_shared_memory_type=mmap \
-            --set=shared_memory_type=mmap < /dev/null; then
-        echo "!!! [PG] initdb gagal / timeout (lihat pesan error di atas)."
-        echo "    Catat tulisan terakhir yang muncul (tahap mana yang macet)."
+    # Argumen tambahan tergantung versi
+    EXTRA_SET=""
+    if [ "${PG_MAJOR}" -ge 18 ] 2>/dev/null; then
+        EXTRA_SET="--set=io_method=sync"
+    fi
+
+    INITDB_LOG=/tmp/initdb.log
+    : > "${INITDB_LOG}"
+    echo ">>> [PG] Menjalankan initdb (bisa 2-10 menit di HP, mohon tunggu)"
+    echo "    Log lengkap: ${INITDB_LOG}"
+
+    # shellcheck disable=SC2086
+    $PGRUN timeout 900 "${PG_WRAP}/initdb" ${INITDB_SHARE} \
+        -D "${PG_DATA}" -U postgres -E UTF8 --locale=C.UTF-8 --auth=trust \
+        --no-sync \
+        --set=shared_buffers=16MB \
+        --set=max_connections=20 \
+        --set=dynamic_shared_memory_type=mmap \
+        --set=shared_memory_type=mmap \
+        ${EXTRA_SET} < /dev/null > "${INITDB_LOG}" 2>&1 &
+    IPID=$!
+
+    # Heartbeat: tampilkan tahap terakhir + ukuran folder data
+    while kill -0 "${IPID}" 2>/dev/null; do
+        sleep 15
+        if kill -0 "${IPID}" 2>/dev/null; then
+            LAST=$(tail -n 1 "${INITDB_LOG}" 2>/dev/null | cut -c1-70)
+            SIZE=$(du -sk "${PG_DATA}" 2>/dev/null | cut -f1)
+            echo "    ... masih jalan | tahap: ${LAST} | data: ${SIZE:-0} KB"
+        fi
+    done
+
+    if wait "${IPID}"; then
+        echo ">>> [PG] initdb selesai ✓"
+        tail -n 5 "${INITDB_LOG}"
+    else
+        echo "!!! [PG] initdb gagal / timeout. 25 baris terakhir log:"
+        tail -n 25 "${INITDB_LOG}"
+        echo ""
+        echo "    Coba jalankan ulang dengan:  USE_NO_SECCOMP=1 bash setup-kasir.sh"
         rm -rf "${PG_DATA}" "${PG_WRAP}"
         exit 1
     fi
@@ -327,20 +365,19 @@ chown -R root:root /var/run/postgresql 2>/dev/null || true
 # --- (3) Freeze config: override ditaruh di akhir file ---
 echo ">>> [PG] Freeze config (shared_buffers=16MB, mmap, max_conn=20)"
 sed -i '/^# >>> PROOT-OVERRIDE BEGIN/,/^# <<< PROOT-OVERRIDE END/d' "${PG_CONF}"
-cat >> "${PG_CONF}" << 'CONFEOF'
-# >>> PROOT-OVERRIDE BEGIN (dibuat otomatis oleh skrip setup, jangan diedit)
-dynamic_shared_memory_type = mmap
-shared_memory_type = mmap
-shared_buffers = 16MB
-max_connections = 20
-unix_socket_directories = '/var/run/postgresql'
-listen_addresses = 'localhost'
-# <<< PROOT-OVERRIDE END
-CONFEOF
-# [v4] PG 18+: pakai I/O sinkron (tanpa proses io worker) -> lebih ringan di proot
-if [ "${PG_VERSION%%.*}" -ge 18 ] 2>/dev/null; then
-    sed -i '/^# <<< PROOT-OVERRIDE END/i io_method = sync' "${PG_CONF}"
-fi
+{
+    echo "# >>> PROOT-OVERRIDE BEGIN (dibuat otomatis oleh skrip setup, jangan diedit)"
+    echo "dynamic_shared_memory_type = mmap"
+    echo "shared_memory_type = mmap"
+    echo "shared_buffers = 16MB"
+    echo "max_connections = 20"
+    echo "unix_socket_directories = '/var/run/postgresql'"
+    echo "listen_addresses = 'localhost'"
+    if [ "${PG_MAJOR}" -ge 18 ] 2>/dev/null; then
+        echo "io_method = sync"
+    fi
+    echo "# <<< PROOT-OVERRIDE END"
+} >> "${PG_CONF}"
 
 # --- (4) pg_hba.conf: trust ---
 PG_HBA="$(dirname "${PG_CONF}")/pg_hba.conf"
@@ -370,7 +407,7 @@ if "${PG_BIN}/pg_ctl" -D "${PG_DATA}" status >/dev/null 2>&1; then
     exit 0
 fi
 exec "${PG_BIN}/pg_ctl" -D "${PG_DATA}" -o "-c config_file=${PG_CONF}" \
-    -l /var/log/postgresql/postgresql.log -w -t 20 start
+    -l /var/log/postgresql/postgresql.log -w -t 60 start
 STARTEOF
 chmod +x /usr/local/bin/start-pg
 
@@ -379,7 +416,7 @@ cat > /usr/local/bin/stop-pg << 'STOPEOF'
 set -e
 . /usr/local/etc/kasir-pg.env
 export LD_PRELOAD=/usr/local/lib/nonroot.so
-"${PG_BIN}/pg_ctl" -D "${PG_DATA}" -w -t 20 stop -m fast
+"${PG_BIN}/pg_ctl" -D "${PG_DATA}" -w -t 30 stop -m fast
 STOPEOF
 chmod +x /usr/local/bin/stop-pg
 
@@ -401,10 +438,10 @@ echo ">>> [PG] PostgreSQL berhasil start ✓"
 # --- (7) Buat role mac + database kasir_pos ---
 echo ">>> [PG] Buat role mac & database kasir_pos"
 PSQL="${PG_BIN}/psql -U postgres -h /var/run/postgresql"
-$PSQL -tc "SELECT 1 FROM pg_roles WHERE rolname='mac'" | grep -q 1 \
-    || $PSQL -c "CREATE USER mac WITH SUPERUSER PASSWORD 'mac';"
-$PSQL -tc "SELECT 1 FROM pg_database WHERE datname='kasir_pos'" | grep -q 1 \
-    || $PSQL -c "CREATE DATABASE kasir_pos OWNER mac;"
+$PGRUN $PSQL -tc "SELECT 1 FROM pg_roles WHERE rolname='mac'" | grep -q 1 \
+    || $PGRUN $PSQL -c "CREATE USER mac WITH SUPERUSER PASSWORD 'mac';"
+$PGRUN $PSQL -tc "SELECT 1 FROM pg_database WHERE datname='kasir_pos'" | grep -q 1 \
+    || $PGRUN $PSQL -c "CREATE DATABASE kasir_pos OWNER mac;"
 
 echo "=== Setup Ubuntu selesai! ==="
 UBUNTU_SETUP_SCRIPT
