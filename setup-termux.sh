@@ -70,6 +70,16 @@ if [ ! -f /usr/local/lib/libonnxruntime.so ]; then
     rm -rf /tmp/ort.tgz /tmp/onnxruntime-linux-aarch64-${ORT_VERSION}
 fi
 
+# Perbaiki ownership & buat cluster PostgreSQL jika initdb gagal di proot
+chown -R postgres:postgres /var/lib/postgresql /etc/postgresql /var/log/postgresql 2>/dev/null || true
+if [ -z "$(pg_lsclusters -h 2>/dev/null)" ]; then
+    PG_VER=$(ls /usr/lib/postgresql/ 2>/dev/null | sort -V | tail -n1)
+    if [ -n "$PG_VER" ]; then
+        echo "  ➜ Membuat cluster PostgreSQL $PG_VER main..."
+        pg_createcluster "$PG_VER" main --start || true
+    fi
+fi
+
 # Start PostgreSQL & buat database kasir_pos
 service postgresql start
 su - postgres -c "psql -tc \"SELECT 1 FROM pg_roles WHERE rolname='\''mac'\''\" | grep -q 1 || psql -c \"CREATE USER mac WITH SUPERUSER PASSWORD '\''mac'\'';\""

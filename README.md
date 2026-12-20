@@ -148,7 +148,7 @@ Panduan lengkap menjalankan `kasir-api` (Go, PostgreSQL, Tesseract OCR, dan ONNX
 ### 2. Salin / Clone Proyek `kasir-api`
 - **Jika pakai Git:**
   ```bash
-  git clone <URL_REPO_KASIR_API>
+  git clone https://github.com/alanagusnawan/netpos-api.git kasir-api
   cd kasir-api
   ```
 - **Jika menyalin folder dari PC ke penyimpanan HP (misal ke folder `Download/kasir-api`):**
