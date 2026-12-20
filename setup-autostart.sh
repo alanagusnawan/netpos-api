@@ -65,9 +65,9 @@ APP_DIR="/root/netpos-api"
 
 # Perintah menjalankan app (dijalankan di dalam folder project, di Ubuntu).
 # 'go' sudah ada di PATH. Contoh:
-#   APP_CMD="go run ./cmd/..."          (compile tiap start, lambat)
-#   APP_CMD="./kasir-api"               (binary hasil: go build -o kasir-api ./cmd/...)
-APP_CMD="go run ./cmd/..."
+#   APP_CMD="go run ./cmd/api"          (compile tiap start, lambat)
+#   APP_CMD="./kasir-api"               (binary hasil: go build -o kasir-api ./cmd/api)
+APP_CMD="go run ./cmd/api"
 
 # Variabel lingkungan tambahan untuk app (opsional), contoh:
 # APP_ENV="export DATABASE_URL='postgres://mac:mac@127.0.0.1:5432/kasir_pos?sslmode=disable'"
@@ -94,7 +94,7 @@ mkdir -p "$STATE"
 APP_AUTOSTART="${APP_AUTOSTART:-1}"
 APP_DIR_TERMUX="${APP_DIR_TERMUX:-$HOME/netpos-api}"
 APP_DIR="${APP_DIR:-/root/netpos-api}"
-APP_CMD="${APP_CMD:-go run ./cmd/...}"
+APP_CMD="${APP_CMD:-go run ./cmd/api}"
 APP_ENV="${APP_ENV:-}"
 PG_WAIT="${PG_WAIT:-40}"
 
@@ -167,6 +167,21 @@ else
     exit 1
 fi
 
+# Auto git pull & build jika ada pembaruan (aman jika offline)
+if [ -d "$APP_DIR_TERMUX/.git" ]; then
+    say ">>> Mengecek pembaruan git..."
+    if (cd "$APP_DIR_TERMUX" && git fetch -q 2>/dev/null); then
+        LOCAL_REV=$(git -C "$APP_DIR_TERMUX" rev-parse HEAD 2>/dev/null)
+        REMOTE_REV=$(git -C "$APP_DIR_TERMUX" rev-parse @{u} 2>/dev/null || echo "$LOCAL_REV")
+        if [ "$LOCAL_REV" != "$REMOTE_REV" ]; then
+            say ">>> Pembaruan ditemukan! Menarik & build ulang..."
+            (cd "$APP_DIR_TERMUX" && git pull --ff-only) && kasir-build || say "!!! Gagal update, menjalankan versi sebelumnya."
+        fi
+    else
+        say ">>> Lewati cek update (offline/tidak ada koneksi)."
+    fi
+fi
+
 say ">>> Menjalankan kasir-api di Ubuntu..."
 echo "=== $(date '+%F %T') start kasir-api ($INSIDE_DIR) ===" >> "$LOG"
 
@@ -183,6 +198,10 @@ echo $! > "$PIDF"
 sleep 4
 if kill -0 "$(cat "$PIDF")" 2>/dev/null; then
     say "    kasir-api berjalan (PID $(cat "$PIDF")) ✓"
+    PORT="${APP_PORT:-8080}"
+    WIFI_IP=$(ip -4 addr show wlan0 2>/dev/null | awk '/inet / {print $2}' | cut -d/ -f1 | head -n1)
+    say "    Local URL : http://127.0.0.1:$PORT"
+    [ -n "$WIFI_IP" ] && say "    Wi-Fi URL : http://$WIFI_IP:$PORT"
     say "    Log: kasir-log"
 else
     say "!!! kasir-api langsung berhenti. 15 baris terakhir log:"
@@ -305,11 +324,135 @@ echo "PERIKSA PENGATURAN:"
 echo "  nano ~/.kasir/autostart.conf"
 echo "  (pastikan APP_DIR_TERMUX dan APP_CMD sesuai project-mu)"
 echo ""
+# ---- kasir-restart ----
+cat > "$PREFIX/bin/kasir-restart" << 'RSTEOF'
+#!/data/data/com.termux/files/usr/bin/bash
+kasir-down
+sleep 1
+kasir-up
+RSTEOF
+chmod +x "$PREFIX/bin/kasir-restart"
+
+# ---- kasir-build ----
+cat > "$PREFIX/bin/kasir-build" << 'BLDEOF'
+#!/data/data/com.termux/files/usr/bin/bash
+set -e
+CONF="$HOME/.kasir/autostart.conf"
+[ -f "$CONF" ] && . "$CONF"
+APP_DIR="${APP_DIR_TERMUX:-$HOME/kasir-api}"
+if [ ! -d "$APP_DIR" ]; then
+    echo "Folder project tidak ditemukan: $APP_DIR"
+    exit 1
+fi
+echo ">>> Building binary kasir-api di Ubuntu..."
+proot-distro login ubuntu --bind "$APP_DIR:/workspace/app" -- bash -c '
+export PATH=$PATH:/usr/local/go/bin
+cd /workspace/app
+go build -o kasir-api ./cmd/api
+'
+echo ">>> Build selesai: $APP_DIR/kasir-api"
+if [ -f "$CONF" ]; then
+    sed -i 's|^APP_CMD=.*|APP_CMD="./kasir-api"|' "$CONF"
+    echo ">>> APP_CMD otomatis diubah ke ./kasir-api"
+fi
+BLDEOF
+chmod +x "$PREFIX/bin/kasir-build"
+
+# ---- kasir-health ----
+cat > "$PREFIX/bin/kasir-health" << 'HLTEOF'
+#!/data/data/com.termux/files/usr/bin/bash
+PORT="${APP_PORT:-8080}"
+IP=$(ip -4 addr show wlan0 2>/dev/null | awk '/inet / {print $2}' | cut -d/ -f1 | head -n1)
+echo ">>> Local URL : http://127.0.0.1:$PORT"
+[ -n "$IP" ] && echo ">>> Wi-Fi URL : http://$IP:$PORT"
+if curl -fsS "http://127.0.0.1:$PORT/health" >/dev/null 2>&1; then
+    echo ">>> Status    : HEALTHY (HTTP 200)"
+else
+    echo ">>> Status    : TIDAK MERESPONS di port $PORT (cek kasir-status / kasir-log)"
+fi
+HLTEOF
+chmod +x "$PREFIX/bin/kasir-health"
+
+# ---- kasir-update ----
+cat > "$PREFIX/bin/kasir-update" << 'UPDEOF'
+#!/data/data/com.termux/files/usr/bin/bash
+set -e
+CONF="$HOME/.kasir/autostart.conf"
+[ -f "$CONF" ] && . "$CONF"
+APP_DIR="${APP_DIR_TERMUX:-$HOME/kasir-api}"
+
+if [ ! -d "$APP_DIR/.git" ]; then
+    echo ">>> Bukan repository git: $APP_DIR"
+    exit 1
+fi
+
+cd "$APP_DIR"
+echo ">>> Mengecek pembaruan git..."
+git fetch -q
+LOCAL=$(git rev-parse HEAD)
+REMOTE=$(git rev-parse @{u} 2>/dev/null || echo "$LOCAL")
+
+if [ "$LOCAL" = "$REMOTE" ]; then
+    echo ">>> Sudah versi terbaru, tidak perlu build."
+    exit 0
+fi
+
+echo ">>> Pembaruan ditemukan! Melakukan git pull..."
+git pull --ff-only
+kasir-build
+kasir-restart
+echo ">>> Update & restart selesai!"
+UPDEOF
+chmod +x "$PREFIX/bin/kasir-update"
+
+# ---- kasir (Menu Utama Interaktif) ----
+cat > "$PREFIX/bin/kasir" << 'MENUEOF'
+#!/data/data/com.termux/files/usr/bin/bash
+CYAN="\033[36m"; GREEN="\033[32m"; YELLOW="\033[33m"; BOLD="\033[1m"; DIM="\033[2m"; RESET="\033[0m"
+
+while true; do
+    echo -e "\n${CYAN}${BOLD}┌──────────────────────────────────────────┐${RESET}"
+    echo -e "${CYAN}${BOLD}│         NetPOS • Kasir API Menu          │${RESET}"
+    echo -e "${CYAN}${BOLD}└──────────────────────────────────────────┘${RESET}"
+    echo -e "  ${GREEN}1)${RESET} Start Server       ${DIM}(kasir-up)${RESET}"
+    echo -e "  ${GREEN}2)${RESET} Stop Server        ${DIM}(kasir-down)${RESET}"
+    echo -e "  ${GREEN}3)${RESET} Restart Server     ${DIM}(kasir-restart)${RESET}"
+    echo -e "  ${GREEN}4)${RESET} Cek Status         ${DIM}(kasir-status)${RESET}"
+    echo -e "  ${GREEN}5)${RESET} Cek Health & IP    ${DIM}(kasir-health)${RESET}"
+    echo -e "  ${GREEN}6)${RESET} Build Binary       ${DIM}(kasir-build)${RESET}"
+    echo -e "  ${GREEN}7)${RESET} Update Git & Build ${DIM}(kasir-update)${RESET}"
+    echo -e "  ${GREEN}8)${RESET} Lihat Log Live     ${DIM}(kasir-log -f)${RESET}"
+    echo -e "  ${GREEN}9)${RESET} Edit .env          ${DIM}(nano .env)${RESET}"
+    echo -e "  ${YELLOW}0)${RESET} Keluar"
+    echo ""
+    read -rp "Pilih menu [0-9]: " choice
+    case "$choice" in
+        1) kasir-up ;;
+        2) kasir-down ;;
+        3) kasir-restart ;;
+        4) kasir-status ;;
+        5) kasir-health ;;
+        6) kasir-build ;;
+        7) kasir-update ;;
+        8) kasir-log -f ;;
+        9) CONF="$HOME/.kasir/autostart.conf"; [ -f "$CONF" ] && . "$CONF"; nano "${APP_DIR_TERMUX:-$HOME/kasir-api}/.env" ;;
+        0) echo "Sampai jumpa!"; exit 0 ;;
+        *) echo "Pilihan tidak valid." ;;
+    esac
+done
+MENUEOF
+chmod +x "$PREFIX/bin/kasir"
+
 echo "PERINTAH:"
-echo "  kasir-up      nyalakan semua"
-echo "  kasir-down    matikan semua"
-echo "  kasir-status  cek status"
-echo "  kasir-log     lihat log (kasir-log -f untuk live)"
+echo "  kasir          buka Menu Utama interaktif"
+echo "  kasir-up       nyalakan semua"
+echo "  kasir-down     matikan semua"
+echo "  kasir-restart  restart semua"
+echo "  kasir-status   cek status proses"
+echo "  kasir-health   cek endpoint /health & IP Wi-Fi"
+echo "  kasir-build    compile binary agar startup instan"
+echo "  kasir-update   auto git pull + build + restart jika ada update"
+echo "  kasir-log      lihat log (kasir-log -f untuk live)"
 echo ""
 echo "UJI SEKARANG:  kasir-up   lalu   kasir-status"
 echo "===================================================="

@@ -187,7 +187,7 @@ Setiap kali ingin menjalankan server di Termux:
 proot-distro login ubuntu
 service postgresql start
 cd ~/kasir-api
-go run ./cmd/...
+go run ./cmd/api
 ```
 
 Server akan berjalan di port `8080` (bisa diakses dari HP itu sendiri di `http://localhost:8080` atau dari perangkat lain di Wi-Fi yang sama menggunakan IP lokal HP).
