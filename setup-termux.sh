@@ -5,15 +5,21 @@ echo "=== 1. Update Termux & Install proot-distro ==="
 pkg update -y && pkg upgrade -y
 pkg install -y proot-distro git curl wget
 
-UBUNTU_ROOTFS="$PREFIX/var/lib/proot-distro/installed-rootfs/ubuntu"
-
 echo "=== 2. Cek / Install Ubuntu ==="
-if [ -d "$UBUNTU_ROOTFS" ]; then
-    echo "Ubuntu sudah terpasang, lanjut..."
+
+# Tes apakah container benar-benar bisa dipakai
+if proot-distro login ubuntu -- /bin/true >/dev/null 2>&1; then
+    echo "Ubuntu sudah terpasang & berfungsi, lanjut..."
 else
-    echo "Installing Ubuntu..."
+    echo "Ubuntu belum ada / rusak. Bersihkan dulu lalu install..."
+
+    # Bersihkan sisa instalasi yang bikin 'already exists'
+    proot-distro remove ubuntu >/dev/null 2>&1 || true
+    rm -rf "$PREFIX/var/lib/proot-distro/installed-rootfs/ubuntu" 2>/dev/null || true
+
+    # Install ulang
     if ! proot-distro install ubuntu; then
-        echo "Gagal install Ubuntu. Cek koneksi atau ruang penyimpanan."
+        echo "Gagal install Ubuntu. Cek koneksi / ruang penyimpanan."
         exit 1
     fi
 fi
