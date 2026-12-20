@@ -82,12 +82,13 @@ fi
 export PATH=$PATH:/usr/local/go/bin
 
 # Install ONNX Runtime shared library (ARM64) untuk onnxruntime_go
-ORT_VERSION="1.20.1"
-if [ ! -f /usr/local/lib/libonnxruntime.so ]; then
+ORT_VERSION="1.24.2"
+if [ ! -f /usr/local/lib/libonnxruntime.so ] || [ "$(cat /usr/local/lib/.ort_version 2>/dev/null)" != "$ORT_VERSION" ]; then
     echo "  ➜ Mengunduh ONNX Runtime $ORT_VERSION (linux-aarch64)..."
     wget -q "https://github.com/microsoft/onnxruntime/releases/download/v${ORT_VERSION}/onnxruntime-linux-aarch64-${ORT_VERSION}.tgz" -O /tmp/ort.tgz
     tar -xzf /tmp/ort.tgz -C /tmp
     cp /tmp/onnxruntime-linux-aarch64-${ORT_VERSION}/lib/libonnxruntime.so* /usr/local/lib/
+    echo "$ORT_VERSION" > /usr/local/lib/.ort_version
     rm -rf /tmp/ort.tgz /tmp/onnxruntime-linux-aarch64-${ORT_VERSION}
 fi
 ln -sf /usr/local/lib/libonnxruntime.so /usr/local/lib/onnxruntime.so
