@@ -236,6 +236,10 @@ fi
 #   - Config tidak lagi diedit pakai sed; override ditambahkan di
 #     akhir postgresql.conf (nilai terakhir yang dipakai PostgreSQL)
 #   - Versi PG dideteksi dari /usr/lib/postgresql (bukan /etc)
+#   - [v4] initdb menggantung di 'selecting default "shared_buffers"'
+#     (tebakan otomatis lewat "postgres --check" macet di proot).
+#     Dilewati lewat wrapper postgres + salinan initdb (lihat bawah).
+#   - [v4] PG 18+: io_method = sync
 # ================================================================
 PG_VERSION=$(ls /usr/lib/postgresql/ 2>/dev/null | sort -V | tail -n1)
 if [ -z "$PG_VERSION" ]; then
@@ -268,16 +272,45 @@ else
     chmod 700 "${PG_DATA}"
     PG_CONF="${PG_DATA}/postgresql.conf"
 
-    if ! $PGRUN timeout 180 "${PG_BIN}/initdb" \
+    # [v4] initdb menebak max_connections & shared_buffers dengan menjalankan
+    #      "postgres --check" berkali-kali. Di proot proses ini MENGGANTUNG
+    #      (berhenti di: selecting default "shared_buffers" ...).
+    #      --set TIDAK melewati tebakan itu. Solusi: salin initdb ke folder
+    #      sendiri bersama wrapper "postgres" yang langsung sukses untuk
+    #      --check / -x0, dan meneruskan perintah lain ke postgres asli.
+    PG_WRAP="/usr/lib/postgresql/${PG_VERSION}/binwrap"
+    rm -rf "${PG_WRAP}"
+    mkdir -p "${PG_WRAP}"
+    cp "${PG_BIN}/initdb" "${PG_WRAP}/initdb"
+    cat > "${PG_WRAP}/postgres" << WRAPEOF
+#!/bin/sh
+for a in "\$@"; do
+    case "\$a" in
+        --check|-x0) exit 0 ;;
+    esac
+done
+exec ${PG_BIN}/postgres "\$@"
+WRAPEOF
+    chmod +x "${PG_WRAP}/initdb" "${PG_WRAP}/postgres"
+
+    # initdb hasil salinan tidak bisa menebak lokasi folder share -> beri -L
+    INITDB_SHARE=""
+    if [ -d "/usr/share/postgresql/${PG_VERSION}" ]; then
+        INITDB_SHARE="-L /usr/share/postgresql/${PG_VERSION}"
+    fi
+
+    if ! $PGRUN timeout 180 "${PG_WRAP}/initdb" ${INITDB_SHARE} \
             -D "${PG_DATA}" -U postgres -E UTF8 --locale=C.UTF-8 --auth=trust \
             --set=shared_buffers=16MB \
             --set=max_connections=20 \
             --set=dynamic_shared_memory_type=mmap \
             --set=shared_memory_type=mmap < /dev/null; then
         echo "!!! [PG] initdb gagal / timeout (lihat pesan error di atas)."
-        rm -rf "${PG_DATA}"
+        echo "    Catat tulisan terakhir yang muncul (tahap mana yang macet)."
+        rm -rf "${PG_DATA}" "${PG_WRAP}"
         exit 1
     fi
+    rm -rf "${PG_WRAP}"
 fi
 
 if [ ! -f "${PG_CONF}" ]; then
@@ -304,6 +337,10 @@ unix_socket_directories = '/var/run/postgresql'
 listen_addresses = 'localhost'
 # <<< PROOT-OVERRIDE END
 CONFEOF
+# [v4] PG 18+: pakai I/O sinkron (tanpa proses io worker) -> lebih ringan di proot
+if [ "${PG_VERSION%%.*}" -ge 18 ] 2>/dev/null; then
+    sed -i '/^# <<< PROOT-OVERRIDE END/i io_method = sync' "${PG_CONF}"
+fi
 
 # --- (4) pg_hba.conf: trust ---
 PG_HBA="$(dirname "${PG_CONF}")/pg_hba.conf"
