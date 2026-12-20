@@ -5,11 +5,17 @@ echo "=== 1. Update Termux & Install proot-distro ==="
 pkg update -y && pkg upgrade -y
 pkg install -y proot-distro git curl wget
 
-echo "=== 2. Install Ubuntu di dalam Termux ==="
-if ! proot-distro list | grep -q "ubuntu.*installed"; then
-    proot-distro install ubuntu
-else
+UBUNTU_ROOTFS="$PREFIX/var/lib/proot-distro/installed-rootfs/ubuntu"
+
+echo "=== 2. Cek / Install Ubuntu ==="
+if [ -d "$UBUNTU_ROOTFS" ]; then
     echo "Ubuntu sudah terpasang, lanjut..."
+else
+    echo "Installing Ubuntu..."
+    if ! proot-distro install ubuntu; then
+        echo "Gagal install Ubuntu. Cek koneksi atau ruang penyimpanan."
+        exit 1
+    fi
 fi
 
 echo "=== 3. Setup Environment kasir-api di dalam Ubuntu ==="
