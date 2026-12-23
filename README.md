@@ -1,193 +1,135 @@
-# KASIR POS API (`kasir-api`)
+# NetPOS API (`kasir-api`)
 
-Backend API untuk sistem **KASIR POS** (Minimarket, Grosir, dan Hybrid) berbasis **Go Fiber**, **PostgreSQL 15 + pgvector**, **ONNX Runtime (MobileNetV3)** untuk image scan produk, dan **Tesseract OCR** untuk scan struk pengeluaran + auto-update stok.
-
----
-
-## 1. Fitur Utama
-
-- **POS & Transaksi**: Checkout atomic (`FOR UPDATE`), Hold/Recall transaksi, Void, Shift kasir (Open/Close), Pembayaran Cash/QRIS/Debit/Credit/E-Wallet/Tempo.
-- **Katalog & Master Data**: Products (lengkap dengan multi-barcode, foto, stok awal), Categories, Brands, Units, Attributes, Variants, Bundles, Price Lists.
-- **Inventaris & Purchasing**: Multi-warehouse, Stock Adjustment, Low Stock Alerts, Stock Transfer antar gudang, Stock Opname, Purchase Order & Goods Receipt, Stock Movements, Returns.
-- **Wholesale (Grosir/Hybrid)**: Sales Documents (Quotation/Sales Order), Fulfillment (Pick & Handover), Accounts Receivable (Piutang Tempo & Pembayaran), Delivery Routes.
-- **Akuntansi & Laporan**: Chart of Accounts (COA), Journal Entries, Expenses, Daily Sales, Trial Balance, Profit & Loss, Balance Sheet, Fixed Assets, Bank Accounts, Daily Closings.
-- **AI & OCR**:
-  - **ONNX Image Scan** (`POST /api/products/scan-image`): Ekstrak embedding gambar produk via MobileNetV3.
-  - **OCR Struk Pengeluaran** (`POST /api/expenses/ocr` -> review/revisi -> `POST /api/expenses/confirm`): Scan foto struk belanja, ekstrak daftar barang & harga beli, lalu simpan ke pengeluaran sekaligus menambah stok barang.
-- **Integrasi & Otomasi**: WhatsApp Receipt deep link (`wa.me`), Background Job Worker, Cron Scheduler (`release_expired_cart_reservations`), Rate Limiting, Audit Log, dan Swagger UI.
+Backend REST API untuk sistem **NetPOS** (Minimarket, Grosir, dan Hybrid) berbasis **Go 1.25 (Fiber)**, **PostgreSQL 15 + pgvector**, **ONNX Runtime (MobileNetV3)** untuk pengenalan gambar produk, dan **Tesseract OCR** untuk ekstraksi struk pengeluaran.
 
 ---
 
-## 2. Struktur Folder
+## Ringkasan Arsitektur & Modul
+
+| Modul | Kemampuan Utama |
+|---|---|
+| **POS & Shift** | Checkout atomic (`FOR UPDATE`), Hold/Recall, Void, Retur, Buka/Tutup Shift & mutasi kas (`shift_cash_movements`), Multi-metode bayar (`cash`, `qris`, `debit`, `credit`, `ewallet`, `transfer`, `tempo`) |
+| **Katalog & Label Harga** | Produk (multi-barcode, foto, varian, bundle, price list), Kategori, Brand, Satuan, Atribut, antrean cetak label otomatis (`/api/products/labels/queue`, `/api/products/labels/mark-printed`) dengan trigger perubahan harga |
+| **Inventaris & Purchasing** | Multi-gudang, Penyesuaian Stok (`allow_negative_stock` configurable), Low Stock Alert, Transfer antar gudang, Purchase Order (termasuk auto-PO dari low stock & partial receive), Opname, Supplier & AP |
+| **Wholesale (Grosir/Hybrid)** | Sales Document (Quotation / Sales Order), Fulfillment (Pick & Handover), Piutang Tempo (`/api/ar`), Delivery Routes |
+| **Akuntansi & Laporan** | COA, Jurnal otomatis, Pengeluaran + OCR Struk, Daily Sales, Trial Balance, Profit & Loss, Balance Sheet, AR/AP Aging, Fixed Assets, Bank Accounts, Daily Closing |
+| **Pengguna, Sistem, & RBAC** | CRUD User (`bcrypt` password, PIN kasir, role `owner/admin/manager/kasir/gudang`), RBAC permission matrix, Store/Warehouse, Settings (`jsonb`), Backup/Restore SQL, Feature Flags, Audit Log, Cron & Background Job Worker |
+| **AI & OCR** | Embedding gambar produk `vector(512)` via MobileNetV3 (`POST /api/products/scan-image`) & parser struk belanja via Tesseract OCR (`POST /api/expenses/ocr` -> `/confirm`) |
+
+---
+
+## Struktur Proyek
 
 ```text
 kasir-api/
 ├── cmd/
-│   ├── api/main.go          # Entrypoint server API
+│   ├── api/main.go          # Entrypoint HTTP server & route registration
 │   └── tray/main.go         # Entrypoint System Tray (Desktop)
 ├── internal/
 │   ├── ai/                  # ONNX MobileNetV3 image scanner
-│   ├── config/              # Load .env configuration
-│   ├── cron/                # Background scheduler
-│   ├── db/                  # PostgreSQL pgxpool & RLS
-│   ├── handler/             # HTTP handlers (221+ routes)
-│   ├── middleware/          # Auth, RBAC, Store Mode, RateLimit, AuditLog
+│   ├── config/              # Loader konfigurasi .env
+│   ├── cron/                # Scheduler (reservasi cart, notifikasi low stock)
+│   ├── db/                  # pgxpool & PostgreSQL RLS helper
+│   ├── handler/             # HTTP handlers
+│   ├── middleware/          # Firebase Auth / Dev Bypass, RBAC, Store Mode, RateLimit, AuditLog
 │   ├── model/               # DTO & request/response structs
 │   ├── ocr/                 # Tesseract OCR receipt parser
-│   ├── repository/          # Database queries & atomic transactions
-│   └── worker/              # Background job worker
-├── migrations/              # 45 file migrasi SQL (.up.sql)
+│   ├── repository/          # Query & transaksi database
+│   └── worker/              # Background job worker (job_queue)
+├── migrations/              # 54 file migrasi SQL (.up.sql)
 ├── models/                  # Model ONNX (mobilenetv3.onnx)
 ├── docs/                    # Generated Swagger (docs.go, swagger.json, swagger.yaml)
-├── installer/
-│   ├── build-all.sh         # Build binary & paket release/
-│   ├── install.sh           # One-click installer macOS & Linux
-│   └── install.ps1          # One-click installer Windows
-├── .env                     # Konfigurasi environment
+├── installer/               # build-all.sh, install.sh, install.ps1
+├── setup-termux.sh          # Auto-setup Termux (Android) mode [Y/n] atau -y
+├── setup-autostart.sh       # Menu CLI 'kasir' & autostart di Termux
 └── Makefile
 ```
 
 ---
 
-## 3. Setup Development (Lokal)
+## Development Lokal
 
 ### Prasyarat
 
-- **Go 1.22+**
-- **PostgreSQL 15** + ekstensi **pgvector**
-- **ONNX Runtime** (`brew install onnxruntime` di macOS)
+- **Go 1.25+**
+- **PostgreSQL 15+** dengan ekstensi **`pgvector`**
+- **ONNX Runtime** (`brew install onnxruntime` di macOS) — opsional jika `ONNX_ENABLED=false`
 - **Tesseract OCR** (`brew install tesseract` di macOS)
 
-### Langkah Setup
+### Menjalankan
 
-1. **Siapkan Database**:
+1. **Siapkan database & migrasi**:
    ```bash
    createdb kasir_pos
    psql -d kasir_pos -c "CREATE EXTENSION IF NOT EXISTS vector;"
-   for f in migrations/*.up.sql; do psql -d kasir_pos -f "$f"; done
+   make migrate-up
    ```
 2. **Konfigurasi `.env`**:
-   Salin `.env.example` ke `.env` dan sesuaikan `DB_*`, `APP_PORT`, `ONNX_ENABLED=true`.
-3. **Generate Swagger & Jalankan Server**:
    ```bash
-   swag init -g cmd/api/main.go -o docs
-   go build -o bin/kasir-api ./cmd/api
+   cp -n .env.example .env
+   ```
+   Sesuaikan `DATABASE_URL` (atau `DB_*`), `APP_PORT`, dan `FIREBASE_ENABLED`.
+3. **Build & jalankan server**:
+   ```bash
+   make build
    ./bin/kasir-api
    ```
-4. **Akses**:
-   - Healthcheck: `http://localhost:8080/health`
-   - Swagger UI: `http://localhost:8080/swagger/index.html`
+   *(Opsional untuk regenerate Swagger: `swag init -g cmd/api/main.go -o docs`)*
+
+- **Healthcheck**: `http://localhost:8080/health`
+- **Swagger UI**: `http://localhost:8080/swagger/index.html`
 
 ---
 
-## 4. Cara Buat Paket Release (Tanpa Source Code)
+## Menjalankan di Android (Termux + Ubuntu)
 
-Untuk membuat paket siap distribusi di folder `release/` (hanya berisi `bin/`, `models/`, `migrations/`, `.env`, dan `installer/`):
-
-```bash
-cd /Users/mac/NetPOS/kasir-api
-./installer/build-all.sh
-```
-
-Hasil paket akan tersedia di `release/kasirpos-<os>-<arch>/`.
-
-> **Catatan**: Karena `onnxruntime_go` menggunakan CGO, jalankan `build-all.sh` di masing-masing OS target (macOS, Linux, atau Windows) untuk menghasilkan binary native.
-
----
-
-## 5. Cara Install (One-Click Installer)
-
-Copy folder `release/kasirpos-.../` ke komputer tujuan, lalu jalankan sesuai kebutuhan:
-
-### A. Komputer Biasa / Kasir (Dengan System Tray)
-
-Otomatis install dependencies, setup DB, copy hasil build ke `~/KasirPOS` (atau `C:\KasirPOS` di Windows), dan **auto-start saat komputer nyala** dengan ikon **System Tray** (menu: _Status_, _Edit Config (.env)_, _Open Log_, _Restart Server_, _Exit_).
-
-- **macOS / Linux**:
-  ```bash
-  ./installer/install.sh
-  ```
-- **Windows (PowerShell)**:
-  ```powershell
-  .\installer\install.ps1
-  ```
-
-### B. Komputer Server (Tanpa System Tray)
-
-Langsung berjalan sebagai background service (`launchd` di macOS, `systemd` di Linux, `Scheduled Task` di Windows) dan otomatis menyala saat server booting.
-
-- **macOS / Linux**:
-  ```bash
-  ./installer/install.sh --server
-  ```
-- **Windows (PowerShell as Administrator)**:
-  ```powershell
-  .\installer\install.ps1 -Server
-  ```
-
-
----
-
-## Menjalankan di Android (Termux + Ubuntu) — Panduan dari Awal
-
-Panduan lengkap menjalankan `kasir-api` (Go, PostgreSQL, Tesseract OCR, dan ONNX Runtime) di HP Android mulai dari Termux baru terinstal.
-
-### 1. Persiapan Awal di Termux
-1. Install **Termux** (disarankan dari **F-Droid** atau GitHub Releases resmi, bukan Play Store).
-2. Buka Termux, lalu berikan izin akses penyimpanan HP:
+1. Pasang **Termux** (disarankan dari **F-Droid** atau GitHub Releases) dan izinkan penyimpanan:
    ```bash
    termux-setup-storage
    ```
-   *(Tekan **Allow / Izinkan** jika muncul pop-up izin).*
-3. Update paket bawaan Termux dan install `git`:
+2. Salin atau clone repo `kasir-api`, lalu jalankan setup otomatis:
    ```bash
-   pkg update -y && pkg upgrade -y
-   pkg install -y git
+   cd ~/kasir-api
+   chmod +x setup-termux.sh
+
+   # Mode interaktif ringkas (cukup tekan y / n / Enter)
+   ./setup-termux.sh
+
+   # Atau mode otomatis penuh tanpa pertanyaan
+   ./setup-termux.sh -y
    ```
+   Skrip otomatis menyiapkan PostgreSQL native Termux (`kasir_pos` + migrasi), `proot-distro` Ubuntu, Go 1.25 (`linux-arm64`), Tesseract OCR, ONNX Runtime (`linux-aarch64`), `.env`, dan autostart.
+3. Setelah selesai, gunakan perintah singkat:
+   - `kasir` — membuka menu utama manajemen server
+   - `kasir-up` — langsung menyalakan server di port `8080`
 
-### 2. Salin / Clone Proyek `kasir-api`
-- **Jika pakai Git:**
-  ```bash
-  git clone https://github.com/alanagusnawan/netpos-api.git kasir-api
-  cd kasir-api
-  ```
-- **Jika menyalin folder dari PC ke penyimpanan HP (misal ke folder `Download/kasir-api`):**
-  ```bash
-  cp -r ~/storage/downloads/kasir-api ~/kasir-api
-  cd ~/kasir-api
-  ```
+---
 
-### 3. Jalankan Skrip Setup Otomatis
+## Paket Release & Installer (Desktop / Server)
+
+Buat paket distribusi di `release/` (berisi `bin/`, `models/`, `migrations/`, `.env`, dan `installer/`):
+
 ```bash
-chmod +x setup-termux.sh
-./setup-termux.sh
+./installer/build-all.sh
 ```
-Skrip ini akan otomatis menginstal:
-- `proot-distro` + Ubuntu
-- Go 1.25.0 (`linux-arm64`)
-- PostgreSQL (beserta user `mac` dan database `kasir_pos`)
-- Tesseract OCR (`tesseract-ocr`, `tesseract-ocr-ind`, `tesseract-ocr-eng`)
-- ONNX Runtime (`libonnxruntime.so` untuk `linux-aarch64`)
 
-### 4. Konfigurasi `.env`
-Masuk ke Ubuntu, lalu pastikan file `.env` sudah ada dan sesuai:
+> Karena `onnxruntime_go` memakai CGO, jalankan `build-all.sh` di masing-masing OS target (`macOS`, `Linux`, atau `Windows`).
+
+### Install di Mesin Tujuan
+
+- **Komputer Kasir (dengan System Tray & autostart)**:
+  - macOS / Linux: `./installer/install.sh`
+  - Windows (PowerShell): `.\installer\install.ps1`
+- **Server (background service tanpa tray)**:
+  - macOS / Linux: `./installer/install.sh --server`
+  - Windows (PowerShell Administrator): `.\installer\install.ps1 -Server`
+
+---
+
+## Verifikasi Backend
+
 ```bash
-proot-distro login ubuntu
-cd ~/kasir-api
-cp -n .env.example .env
+go vet ./...
+go test -count=1 ./internal/...
+go build -o ./bin/kasir-api ./cmd/api
 ```
-Pastikan `DATABASE_URL` di `.env` mengarah ke database lokal:
-```env
-DATABASE_URL=postgres://mac:mac@localhost:5432/kasir_pos?sslmode=disable
-```
-
-### 5. Menjalankan Server `kasir-api`
-Setiap kali ingin menjalankan server di Termux:
-```bash
-proot-distro login ubuntu
-service postgresql start
-cd ~/kasir-api
-go run ./cmd/api
-```
-
-Server akan berjalan di port `8080` (bisa diakses dari HP itu sendiri di `http://localhost:8080` atau dari perangkat lain di Wi-Fi yang sama menggunakan IP lokal HP).
