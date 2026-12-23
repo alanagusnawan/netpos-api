@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"fmt"
 	"strconv"
 	"time"
 
@@ -30,11 +31,7 @@ func NewPOOpnameHandler(pool *pgxpool.Pool) *POOpnameHandler {
 // @Security     BearerAuth
 // @Router       /api/opnames [get]
 func (h *POOpnameHandler) ListOpnames(c *fiber.Ctx) error {
-	limit, _ := strconv.Atoi(c.Query("limit", "20"))
-	offset, _ := strconv.Atoi(c.Query("offset", "0"))
-	if limit <= 0 || limit > 100 {
-		limit = 20
-	}
+	limit, offset := parsePagination(c, 20, 100)
 	rows, err := h.pool.Query(c.Context(), `
 		SELECT o.id, o.opname_no, o.warehouse_id, w.name, o.status::text,
 		       COALESCE(o.note, ''), o.started_at
@@ -44,7 +41,7 @@ func (h *POOpnameHandler) ListOpnames(c *fiber.Ctx) error {
 		LIMIT $1 OFFSET $2
 	`, limit, offset)
 	if err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return internalError(c, "terjadi kesalahan pada server", err)
 	}
 
 	type opItem struct {
@@ -72,7 +69,7 @@ func (h *POOpnameHandler) ListOpnames(c *fiber.Ctx) error {
 		if err := rows.Scan(&o.ID, &o.OpnameNo, &o.WarehouseID, &o.Warehouse,
 			&o.Status, &o.Note, &o.CreatedAt); err != nil {
 			rows.Close()
-			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+			return internalError(c, "terjadi kesalahan pada server", err)
 		}
 		o.Items = []opItem{}
 		index[o.ID] = len(items)
@@ -80,7 +77,7 @@ func (h *POOpnameHandler) ListOpnames(c *fiber.Ctx) error {
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return internalError(c, "terjadi kesalahan pada server", err)
 	}
 
 	if len(items) > 0 {
@@ -97,7 +94,7 @@ func (h *POOpnameHandler) ListOpnames(c *fiber.Ctx) error {
 			ORDER BY oi.id
 		`, ids)
 		if err != nil {
-			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+			return internalError(c, "terjadi kesalahan pada server", err)
 		}
 		for itemRows.Next() {
 			var opnameID int64
@@ -105,7 +102,7 @@ func (h *POOpnameHandler) ListOpnames(c *fiber.Ctx) error {
 			if err := itemRows.Scan(&opnameID, &it.ProductID, &it.ProductName, &it.SKU,
 				&it.SystemQty, &it.CountedQty, &it.Difference); err != nil {
 				itemRows.Close()
-				return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+				return internalError(c, "terjadi kesalahan pada server", err)
 			}
 			if i, ok := index[opnameID]; ok {
 				items[i].Items = append(items[i].Items, it)
@@ -149,7 +146,7 @@ func (h *POOpnameHandler) CreateOpname(c *fiber.Ctx) error {
 
 	tx, err := h.pool.Begin(c.Context())
 	if err != nil {
-		return c.Status(500).JSON(fiber.Map{"error": err.Error()})
+		return internalError(c, "terjadi kesalahan pada server", err)
 	}
 	defer tx.Rollback(c.Context())
 
@@ -160,7 +157,7 @@ func (h *POOpnameHandler) CreateOpname(c *fiber.Ctx) error {
 		RETURNING id
 	`, opNo, body.WarehouseID, body.Note, userID).Scan(&id)
 	if err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return internalError(c, "terjadi kesalahan pada server", err)
 	}
 
 	for _, it := range body.Items {
@@ -174,7 +171,7 @@ func (h *POOpnameHandler) CreateOpname(c *fiber.Ctx) error {
 		}
 	}
 	if err := tx.Commit(c.Context()); err != nil {
-		return c.Status(500).JSON(fiber.Map{"error": err.Error()})
+		return internalError(c, "terjadi kesalahan pada server", err)
 	}
 	return c.Status(fiber.StatusCreated).JSON(fiber.Map{"id": id})
 }
@@ -193,7 +190,7 @@ func (h *POOpnameHandler) SubmitOpname(c *fiber.Ctx) error {
 
 	tx, err := h.pool.Begin(c.Context())
 	if err != nil {
-		return c.Status(500).JSON(fiber.Map{"error": err.Error()})
+		return internalError(c, "terjadi kesalahan pada server", err)
 	}
 	defer tx.Rollback(c.Context())
 
@@ -220,13 +217,13 @@ func (h *POOpnameHandler) SubmitOpname(c *fiber.Ctx) error {
 		FROM stock_opname_items WHERE opname_id = $1
 	`, id)
 	if err != nil {
-		return c.Status(500).JSON(fiber.Map{"error": err.Error()})
+		return internalError(c, "terjadi kesalahan pada server", err)
 	}
 	for rows.Next() {
 		var it item
 		if err := rows.Scan(&it.ProductID, &it.SystemQty, &it.CountedQty); err != nil {
 			rows.Close()
-			return c.Status(500).JSON(fiber.Map{"error": err.Error()})
+			return internalError(c, "terjadi kesalahan pada server", err)
 		}
 		items = append(items, it)
 	}
@@ -240,7 +237,7 @@ func (h *POOpnameHandler) SubmitOpname(c *fiber.Ctx) error {
 			FOR UPDATE
 		`, it.ProductID, warehouseID).Scan(&before)
 		if err != nil && err != pgx.ErrNoRows {
-			return c.Status(500).JSON(fiber.Map{"error": err.Error()})
+			return internalError(c, "terjadi kesalahan pada server", err)
 		}
 		if err == pgx.ErrNoRows {
 			before = 0
@@ -255,14 +252,14 @@ func (h *POOpnameHandler) SubmitOpname(c *fiber.Ctx) error {
 				INSERT INTO inventory (product_id, warehouse_id, stock)
 				VALUES ($1, $2, $3)
 			`, it.ProductID, warehouseID, it.CountedQty); err != nil {
-				return c.Status(500).JSON(fiber.Map{"error": err.Error()})
+				return internalError(c, "terjadi kesalahan pada server", err)
 			}
 		} else {
 			if _, err := tx.Exec(c.Context(), `
 				UPDATE inventory SET stock = $1, updated_at = NOW()
 				WHERE product_id = $2 AND warehouse_id = $3 AND variant_id IS NULL
 			`, it.CountedQty, it.ProductID, warehouseID); err != nil {
-				return c.Status(500).JSON(fiber.Map{"error": err.Error()})
+				return internalError(c, "terjadi kesalahan pada server", err)
 			}
 		}
 
@@ -271,7 +268,7 @@ func (h *POOpnameHandler) SubmitOpname(c *fiber.Ctx) error {
 				(product_id, warehouse_id, type, qty, stock_before, stock_after, reference_type, reference_id, note, created_by)
 			VALUES ($1, $2, 'opname', $3, $4, $5, 'stock_opname', $6, 'Penyesuaian stock opname', $7)
 		`, it.ProductID, warehouseID, diff, before, it.CountedQty, id, userID); err != nil {
-			return c.Status(500).JSON(fiber.Map{"error": err.Error()})
+			return internalError(c, "terjadi kesalahan pada server", err)
 		}
 	}
 
@@ -280,11 +277,11 @@ func (h *POOpnameHandler) SubmitOpname(c *fiber.Ctx) error {
 		SET status = 'completed', completed_at = NOW(), approved_by = $2
 		WHERE id = $1
 	`, id, userID); err != nil {
-		return c.Status(500).JSON(fiber.Map{"error": err.Error()})
+		return internalError(c, "terjadi kesalahan pada server", err)
 	}
 
 	if err := tx.Commit(c.Context()); err != nil {
-		return c.Status(500).JSON(fiber.Map{"error": err.Error()})
+		return internalError(c, "terjadi kesalahan pada server", err)
 	}
 	return c.JSON(fiber.Map{"status": "completed"})
 }
@@ -310,7 +307,18 @@ func (h *POOpnameHandler) CreatePO(c *fiber.Ctx) error {
 		} `json:"items"`
 	}
 	if err := c.BodyParser(&body); err != nil {
-		return c.Status(400).JSON(fiber.Map{"error": err.Error()})
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "format request tidak valid"})
+	}
+	if body.SupplierID <= 0 {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "supplier_id wajib dipilih"})
+	}
+	if len(body.Items) == 0 {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "minimal 1 item PO wajib diisi"})
+	}
+	for _, it := range body.Items {
+		if it.ProductID <= 0 || it.Qty <= 0 || it.UnitCost.IsNegative() {
+			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "setiap item harus memiliki product_id > 0, qty > 0, dan unit_cost >= 0"})
+		}
 	}
 	if body.WarehouseID == 0 {
 		body.WarehouseID = 1
@@ -326,7 +334,7 @@ func (h *POOpnameHandler) CreatePO(c *fiber.Ctx) error {
 
 	tx, err := h.pool.Begin(c.Context())
 	if err != nil {
-		return c.Status(500).JSON(fiber.Map{"error": err.Error()})
+		return internalError(c, "terjadi kesalahan pada server", err)
 	}
 	defer tx.Rollback(c.Context())
 
@@ -337,7 +345,7 @@ func (h *POOpnameHandler) CreatePO(c *fiber.Ctx) error {
 		RETURNING id
 	`, poNo, body.SupplierID, body.WarehouseID, total, body.Note, userID).Scan(&id)
 	if err != nil {
-		return c.Status(500).JSON(fiber.Map{"error": err.Error()})
+		return internalError(c, "terjadi kesalahan pada server", err)
 	}
 
 	for _, it := range body.Items {
@@ -345,11 +353,11 @@ func (h *POOpnameHandler) CreatePO(c *fiber.Ctx) error {
 			INSERT INTO purchase_order_items (po_id, product_id, qty_ordered, unit_cost)
 			VALUES ($1, $2, $3, $4)
 		`, id, it.ProductID, it.Qty, it.UnitCost); err != nil {
-			return c.Status(500).JSON(fiber.Map{"error": err.Error()})
+			return internalError(c, "terjadi kesalahan pada server", err)
 		}
 	}
 	if err := tx.Commit(c.Context()); err != nil {
-		return c.Status(500).JSON(fiber.Map{"error": err.Error()})
+		return internalError(c, "terjadi kesalahan pada server", err)
 	}
 	return c.Status(201).JSON(fiber.Map{"id": id})
 }
@@ -368,7 +376,7 @@ func (h *POOpnameHandler) ReceivePO(c *fiber.Ctx) error {
 
 	tx, err := h.pool.Begin(c.Context())
 	if err != nil {
-		return c.Status(500).JSON(fiber.Map{"error": err.Error()})
+		return internalError(c, "terjadi kesalahan pada server", err)
 	}
 	defer tx.Rollback(c.Context())
 
@@ -396,13 +404,13 @@ func (h *POOpnameHandler) ReceivePO(c *fiber.Ctx) error {
 		FROM purchase_order_items WHERE po_id = $1
 	`, id)
 	if err != nil {
-		return c.Status(500).JSON(fiber.Map{"error": err.Error()})
+		return internalError(c, "terjadi kesalahan pada server", err)
 	}
 	for rows.Next() {
 		var it item
 		if err := rows.Scan(&it.ProductID, &it.Qty, &it.UnitCost); err != nil {
 			rows.Close()
-			return c.Status(500).JSON(fiber.Map{"error": err.Error()})
+			return internalError(c, "terjadi kesalahan pada server", err)
 		}
 		items = append(items, it)
 	}
@@ -420,14 +428,14 @@ func (h *POOpnameHandler) ReceivePO(c *fiber.Ctx) error {
 		`, it.ProductID, warehouseID).Scan(&before)
 		if err != nil {
 			if err != pgx.ErrNoRows {
-				return c.Status(500).JSON(fiber.Map{"error": err.Error()})
+				return internalError(c, "terjadi kesalahan pada server", err)
 			}
 			before = 0
 			if _, err := tx.Exec(c.Context(), `
 				INSERT INTO inventory (product_id, warehouse_id, stock, avg_cost)
 				VALUES ($1, $2, $3, $4)
 			`, it.ProductID, warehouseID, before+it.Qty, it.UnitCost); err != nil {
-				return c.Status(500).JSON(fiber.Map{"error": err.Error()})
+				return internalError(c, "terjadi kesalahan pada server", err)
 			}
 		} else {
 			if _, err := tx.Exec(c.Context(), `
@@ -435,7 +443,7 @@ func (h *POOpnameHandler) ReceivePO(c *fiber.Ctx) error {
 				SET stock = stock + $1, avg_cost = $2, updated_at = NOW()
 				WHERE product_id = $3 AND warehouse_id = $4 AND variant_id IS NULL
 			`, it.Qty, it.UnitCost, it.ProductID, warehouseID); err != nil {
-				return c.Status(500).JSON(fiber.Map{"error": err.Error()})
+				return internalError(c, "terjadi kesalahan pada server", err)
 			}
 		}
 
@@ -444,24 +452,24 @@ func (h *POOpnameHandler) ReceivePO(c *fiber.Ctx) error {
 				(product_id, warehouse_id, type, qty, stock_before, stock_after, unit_cost, reference_type, reference_id, created_by)
 			VALUES ($1, $2, 'purchase_in', $3, $4, $5, $6, 'purchase_order', $7, $8)
 		`, it.ProductID, warehouseID, it.Qty, before, before+it.Qty, it.UnitCost, id, userID); err != nil {
-			return c.Status(500).JSON(fiber.Map{"error": err.Error()})
+			return internalError(c, "terjadi kesalahan pada server", err)
 		}
 
 		if _, err := tx.Exec(c.Context(), `
 			UPDATE purchase_order_items SET qty_received = qty_ordered WHERE po_id = $1 AND product_id = $2
 		`, id, it.ProductID); err != nil {
-			return c.Status(500).JSON(fiber.Map{"error": err.Error()})
+			return internalError(c, "terjadi kesalahan pada server", err)
 		}
 	}
 
 	if _, err := tx.Exec(c.Context(), `
 		UPDATE purchase_orders SET status = 'received', updated_at = NOW() WHERE id = $1
 	`, id); err != nil {
-		return c.Status(500).JSON(fiber.Map{"error": err.Error()})
+		return internalError(c, "terjadi kesalahan pada server", err)
 	}
 
 	if err := tx.Commit(c.Context()); err != nil {
-		return c.Status(500).JSON(fiber.Map{"error": err.Error()})
+		return internalError(c, "terjadi kesalahan pada server", err)
 	}
 	return c.JSON(fiber.Map{"status": "received"})
 }
@@ -478,11 +486,7 @@ func (h *POOpnameHandler) ReceivePO(c *fiber.Ctx) error {
 // @Security     BearerAuth
 // @Router       /api/purchase-orders [get]
 func (h *POOpnameHandler) ListPOs(c *fiber.Ctx) error {
-	limit, _ := strconv.Atoi(c.Query("limit", "20"))
-	offset, _ := strconv.Atoi(c.Query("offset", "0"))
-	if limit <= 0 || limit > 100 {
-		limit = 20
-	}
+	limit, offset := parsePagination(c, 20, 100)
 	rows, err := h.pool.Query(c.Context(), `
 		SELECT po.id, po.po_number, po.supplier_id, s.name,
 		       COALESCE(po.warehouse_id, 0), COALESCE(w.name, ''),
@@ -494,7 +498,7 @@ func (h *POOpnameHandler) ListPOs(c *fiber.Ctx) error {
 		LIMIT $1 OFFSET $2
 	`, limit, offset)
 	if err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return internalError(c, "terjadi kesalahan pada server", err)
 	}
 
 	type poItem struct {
@@ -526,7 +530,7 @@ func (h *POOpnameHandler) ListPOs(c *fiber.Ctx) error {
 			&p.WarehouseID, &p.Warehouse, &p.Total, &p.Status, &p.Note,
 			&p.CreatedAt); err != nil {
 			rows.Close()
-			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+			return internalError(c, "terjadi kesalahan pada server", err)
 		}
 		p.Items = []poItem{}
 		index[p.ID] = len(items)
@@ -534,7 +538,7 @@ func (h *POOpnameHandler) ListPOs(c *fiber.Ctx) error {
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return internalError(c, "terjadi kesalahan pada server", err)
 	}
 
 	if len(items) > 0 {
@@ -551,7 +555,7 @@ func (h *POOpnameHandler) ListPOs(c *fiber.Ctx) error {
 			ORDER BY poi.id
 		`, ids)
 		if err != nil {
-			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+			return internalError(c, "terjadi kesalahan pada server", err)
 		}
 		for itemRows.Next() {
 			var poID int64
@@ -559,7 +563,7 @@ func (h *POOpnameHandler) ListPOs(c *fiber.Ctx) error {
 			if err := itemRows.Scan(&poID, &it.ProductID, &it.ProductName, &it.SKU,
 				&it.QtyOrdered, &it.QtyReceived, &it.UnitCost); err != nil {
 				itemRows.Close()
-				return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+				return internalError(c, "terjadi kesalahan pada server", err)
 			}
 			if i, ok := index[poID]; ok {
 				items[i].Items = append(items[i].Items, it)
@@ -568,4 +572,388 @@ func (h *POOpnameHandler) ListPOs(c *fiber.Ctx) error {
 		itemRows.Close()
 	}
 	return c.JSON(fiber.Map{"data": items})
+}
+
+// CancelPO cancels a draft or ordered purchase order.
+func (h *POOpnameHandler) CancelPO(c *fiber.Ctx) error {
+	id, err := strconv.ParseInt(c.Params("id"), 10, 64)
+	if err != nil || id <= 0 {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "invalid purchase order id"})
+	}
+	tag, err := h.pool.Exec(c.Context(), `
+		UPDATE purchase_orders
+		SET status = 'cancelled'
+		WHERE id = $1 AND status IN ('draft', 'ordered')
+	`, id)
+	if err != nil {
+		return internalError(c, "terjadi kesalahan pada server", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "PO tidak ditemukan atau sudah diterima/dibatalkan"})
+	}
+	return c.JSON(fiber.Map{"status": "cancelled"})
+}
+
+// ListRequisitions lists internal purchase requisitions.
+func (h *POOpnameHandler) ListRequisitions(c *fiber.Ctx) error {
+	limit, offset := parsePagination(c, 20, 100)
+	rows, err := h.pool.Query(c.Context(), `
+		SELECT r.id, r.req_no, r.warehouse_id, w.name, r.status, COALESCE(r.note, ''), r.created_at
+		FROM purchase_requisitions r
+		JOIN warehouses w ON w.id = r.warehouse_id
+		ORDER BY r.id DESC
+		LIMIT $1 OFFSET $2
+	`, limit, offset)
+	if err != nil {
+		return internalError(c, "terjadi kesalahan pada server", err)
+	}
+	defer rows.Close()
+
+	type item struct {
+		ID          int64     `json:"id"`
+		ReqNo       string    `json:"req_no"`
+		WarehouseID int64     `json:"warehouse_id"`
+		Warehouse   string    `json:"warehouse_name"`
+		Status      string    `json:"status"`
+		Note        string    `json:"note"`
+		CreatedAt   time.Time `json:"created_at"`
+	}
+	var out []item
+	for rows.Next() {
+		var it item
+		if rows.Scan(&it.ID, &it.ReqNo, &it.WarehouseID, &it.Warehouse, &it.Status, &it.Note, &it.CreatedAt) == nil {
+			out = append(out, it)
+		}
+	}
+	return c.JSON(fiber.Map{"data": out})
+}
+
+// CreateRequisition creates a new internal purchase requisition with items.
+func (h *POOpnameHandler) CreateRequisition(c *fiber.Ctx) error {
+	var body struct {
+		WarehouseID int64  `json:"warehouse_id"`
+		Note        string `json:"note"`
+		Items       []struct {
+			ProductID int64 `json:"product_id"`
+			Qty       int   `json:"qty"`
+		} `json:"items"`
+	}
+	if err := c.BodyParser(&body); err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "format request tidak valid"})
+	}
+	if body.WarehouseID <= 0 {
+		body.WarehouseID = 1
+	}
+	if len(body.Items) == 0 {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "minimal 1 item wajib diisi"})
+	}
+	for _, it := range body.Items {
+		if it.ProductID <= 0 || it.Qty <= 0 {
+			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "setiap item harus memiliki product_id > 0 dan qty > 0"})
+		}
+	}
+
+	tx, err := h.pool.Begin(c.Context())
+	if err != nil {
+		return internalError(c, "terjadi kesalahan pada server", err)
+	}
+	defer tx.Rollback(c.Context())
+
+	userID, _ := c.Locals("user_id").(int64)
+	reqNo := fmt.Sprintf("PR-%d-%d", body.WarehouseID, time.Now().UnixNano()%100000)
+
+	var reqID int64
+	if err := tx.QueryRow(c.Context(), `
+		INSERT INTO purchase_requisitions (req_no, warehouse_id, requested_by, status, note)
+		VALUES ($1, $2, NULLIF($3, 0), 'submitted', $4)
+		RETURNING id
+	`, reqNo, body.WarehouseID, userID, body.Note).Scan(&reqID); err != nil {
+		return internalError(c, "terjadi kesalahan pada server", err)
+	}
+
+	for _, it := range body.Items {
+		if _, err := tx.Exec(c.Context(), `
+			INSERT INTO purchase_requisition_items (requisition_id, product_id, qty_requested)
+			VALUES ($1, $2, $3)
+		`, reqID, it.ProductID, it.Qty); err != nil {
+			return internalError(c, "terjadi kesalahan pada server", err)
+		}
+	}
+
+	if err := tx.Commit(c.Context()); err != nil {
+		return internalError(c, "terjadi kesalahan pada server", err)
+	}
+	return c.Status(fiber.StatusCreated).JSON(fiber.Map{"id": reqID, "req_no": reqNo})
+}
+
+// ConvertRequisitionToPO converts a submitted/approved purchase requisition into a draft PO atomically.
+func (h *POOpnameHandler) ConvertRequisitionToPO(c *fiber.Ctx) error {
+	reqID, err := strconv.ParseInt(c.Params("id"), 10, 64)
+	if err != nil || reqID <= 0 {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "invalid requisition id"})
+	}
+	var body struct {
+		SupplierID int64  `json:"supplier_id"`
+		Note       string `json:"note"`
+	}
+	if err := c.BodyParser(&body); err != nil || body.SupplierID <= 0 {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "supplier_id > 0 wajib diisi"})
+	}
+
+	tx, err := h.pool.Begin(c.Context())
+	if err != nil {
+		return internalError(c, "terjadi kesalahan pada server", err)
+	}
+	defer tx.Rollback(c.Context())
+
+	var warehouseID int64
+	var status string
+	if err := tx.QueryRow(c.Context(), `
+		SELECT warehouse_id, status FROM purchase_requisitions WHERE id = $1
+	`, reqID).Scan(&warehouseID, &status); err != nil {
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "requisition tidak ditemukan"})
+	}
+	if status != "submitted" && status != "approved" && status != "draft" {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "requisition sudah dikonversi atau ditolak"})
+	}
+
+	userID, _ := c.Locals("user_id").(int64)
+	poNo := fmt.Sprintf("PO-%d-%d", reqID, time.Now().UnixNano()%100000)
+
+	var poID int64
+	if err := tx.QueryRow(c.Context(), `
+		INSERT INTO purchase_orders (po_number, supplier_id, warehouse_id, subtotal, total, status, note, created_by)
+		VALUES ($1, $2, $3, 0, 0, 'draft', $4, NULLIF($5, 0))
+		RETURNING id
+	`, poNo, body.SupplierID, warehouseID, body.Note, userID).Scan(&poID); err != nil {
+		return internalError(c, "terjadi kesalahan pada server", err)
+	}
+
+	if _, err := tx.Exec(c.Context(), `
+		INSERT INTO purchase_order_items (po_id, product_id, qty_ordered, unit_cost)
+		SELECT $1, pri.product_id, pri.qty_requested, COALESCE(p.cost, 0)
+		FROM purchase_requisition_items pri
+		JOIN products p ON p.id = pri.product_id
+		WHERE pri.requisition_id = $2
+	`, poID, reqID); err != nil {
+		return internalError(c, "terjadi kesalahan pada server", err)
+	}
+
+	if _, err := tx.Exec(c.Context(), `
+		UPDATE purchase_orders
+		SET subtotal = COALESCE((SELECT SUM(subtotal) FROM purchase_order_items WHERE po_id = $1), 0),
+		    total = COALESCE((SELECT SUM(subtotal) FROM purchase_order_items WHERE po_id = $1), 0)
+		WHERE id = $1
+	`, poID); err != nil {
+		return internalError(c, "terjadi kesalahan pada server", err)
+	}
+
+	if _, err := tx.Exec(c.Context(), `
+		UPDATE purchase_requisitions
+		SET status = 'converted', converted_po_id = $2, approved_by = NULLIF($3, 0), approved_at = NOW()
+		WHERE id = $1
+	`, reqID, poID, userID); err != nil {
+		return internalError(c, "terjadi kesalahan pada server", err)
+	}
+
+	if err := tx.Commit(c.Context()); err != nil {
+		return internalError(c, "terjadi kesalahan pada server", err)
+	}
+	return c.Status(fiber.StatusCreated).JSON(fiber.Map{"po_id": poID, "po_number": poNo})
+}
+
+// ReceivePOPartial receives specific item quantities for a purchase order and updates inventory atomically.
+func (h *POOpnameHandler) ReceivePOPartial(c *fiber.Ctx) error {
+	poID, err := strconv.ParseInt(c.Params("id"), 10, 64)
+	if err != nil || poID <= 0 {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "invalid purchase order id"})
+	}
+	var body struct {
+		Items []struct {
+			ProductID int64 `json:"product_id"`
+			Qty       int   `json:"qty"`
+		} `json:"items"`
+	}
+	if err := c.BodyParser(&body); err != nil || len(body.Items) == 0 {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "minimal 1 item wajib diisi"})
+	}
+	for _, it := range body.Items {
+		if it.ProductID <= 0 || it.Qty <= 0 {
+			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "setiap item harus memiliki product_id > 0 dan qty > 0"})
+		}
+	}
+
+	tx, err := h.pool.Begin(c.Context())
+	if err != nil {
+		return internalError(c, "terjadi kesalahan pada server", err)
+	}
+	defer tx.Rollback(c.Context())
+
+	var warehouseID int64
+	var status string
+	if err := tx.QueryRow(c.Context(), `
+		SELECT COALESCE(warehouse_id, 1), status::text FROM purchase_orders WHERE id = $1
+	`, poID).Scan(&warehouseID, &status); err != nil {
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "purchase order tidak ditemukan"})
+	}
+	if status == "cancelled" || status == "received" {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "PO sudah selesai atau dibatalkan"})
+	}
+
+	userID, _ := c.Locals("user_id").(int64)
+	for _, it := range body.Items {
+		if _, err := tx.Exec(c.Context(), `
+			UPDATE purchase_order_items
+			SET qty_received = COALESCE(qty_received, 0) + $3
+			WHERE po_id = $1 AND product_id = $2
+		`, poID, it.ProductID, it.Qty); err != nil {
+			return internalError(c, "terjadi kesalahan pada server", err)
+		}
+		var stockAfter int
+		if err := tx.QueryRow(c.Context(), `
+			INSERT INTO inventory (product_id, warehouse_id, stock)
+			VALUES ($1, $2, $3)
+			ON CONFLICT (product_id, warehouse_id)
+			DO UPDATE SET stock = inventory.stock + $3, updated_at = NOW()
+			RETURNING stock
+		`, it.ProductID, warehouseID, it.Qty).Scan(&stockAfter); err != nil {
+			return internalError(c, "terjadi kesalahan pada server", err)
+		}
+		if _, err := tx.Exec(c.Context(), `
+			INSERT INTO stock_movements (product_id, warehouse_id, qty, stock_before, stock_after, type, reference_type, reference_id, note, created_by)
+			VALUES ($1, $2, $3, $4, $5, 'purchase_in', 'purchase_order', $6, 'Partial PO receive', NULLIF($7, 0))
+		`, it.ProductID, warehouseID, it.Qty, stockAfter-it.Qty, stockAfter, poID, userID); err != nil {
+			return internalError(c, "terjadi kesalahan pada server", err)
+		}
+	}
+
+	var remaining int
+	_ = tx.QueryRow(c.Context(), `
+		SELECT COUNT(*) FROM purchase_order_items
+		WHERE po_id = $1 AND COALESCE(qty_received, 0) < qty_ordered
+	`, poID).Scan(&remaining)
+
+	newStatus := "received"
+	if remaining > 0 {
+		newStatus = "partial_received"
+	}
+	if _, err := tx.Exec(c.Context(), `UPDATE purchase_orders SET status = $2 WHERE id = $1`, poID, newStatus); err != nil {
+		return internalError(c, "terjadi kesalahan pada server", err)
+	}
+
+	if err := tx.Commit(c.Context()); err != nil {
+		return internalError(c, "terjadi kesalahan pada server", err)
+	}
+	return c.JSON(fiber.Map{"status": newStatus})
+}
+
+// CreatePOFromLowStock creates a draft purchase order pre-filled with low-stock items for a warehouse.
+func (h *POOpnameHandler) CreatePOFromLowStock(c *fiber.Ctx) error {
+	var body struct {
+		SupplierID  int64  `json:"supplier_id"`
+		WarehouseID int64  `json:"warehouse_id"`
+		Note        string `json:"note"`
+	}
+	if err := c.BodyParser(&body); err != nil || body.SupplierID <= 0 {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "supplier_id > 0 wajib diisi"})
+	}
+	if body.WarehouseID <= 0 {
+		body.WarehouseID = 1
+	}
+
+	tx, err := h.pool.Begin(c.Context())
+	if err != nil {
+		return internalError(c, "terjadi kesalahan pada server", err)
+	}
+	defer tx.Rollback(c.Context())
+
+	rows, err := tx.Query(c.Context(), `
+		SELECT p.id, GREATEST(1, (p.low_stock_threshold * 2) - i.stock) AS order_qty, COALESCE(p.cost, 0)
+		FROM inventory i
+		JOIN products p ON p.id = i.product_id
+		WHERE i.warehouse_id = $1
+		  AND p.deleted_at IS NULL
+		  AND p.is_active = TRUE
+		  AND p.low_stock_threshold > 0
+		  AND i.stock <= p.low_stock_threshold
+		LIMIT 100
+	`, body.WarehouseID)
+	if err != nil {
+		return internalError(c, "terjadi kesalahan pada server", err)
+	}
+	type lowItem struct {
+		productID int64
+		qty       int
+		cost      decimal.Decimal
+	}
+	var items []lowItem
+	for rows.Next() {
+		var it lowItem
+		if rows.Scan(&it.productID, &it.qty, &it.cost) == nil {
+			items = append(items, it)
+		}
+	}
+	rows.Close()
+
+	if len(items) == 0 {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "tidak ada produk low stock di gudang ini"})
+	}
+
+	userID, _ := c.Locals("user_id").(int64)
+	poNo := fmt.Sprintf("PO-LS-%d-%d", body.WarehouseID, time.Now().UnixNano()%100000)
+
+	var poID int64
+	if err := tx.QueryRow(c.Context(), `
+		INSERT INTO purchase_orders (po_number, supplier_id, warehouse_id, subtotal, total, status, note, created_by)
+		VALUES ($1, $2, $3, 0, 0, 'draft', $4, NULLIF($5, 0))
+		RETURNING id
+	`, poNo, body.SupplierID, body.WarehouseID, body.Note, userID).Scan(&poID); err != nil {
+		return internalError(c, "terjadi kesalahan pada server", err)
+	}
+
+	total := decimal.Zero
+	for _, it := range items {
+		sub := it.cost.Mul(decimal.NewFromInt(int64(it.qty)))
+		total = total.Add(sub)
+		if _, err := tx.Exec(c.Context(), `
+			INSERT INTO purchase_order_items (po_id, product_id, qty_ordered, unit_cost)
+			VALUES ($1, $2, $3, $4)
+		`, poID, it.productID, it.qty, it.cost); err != nil {
+			return internalError(c, "terjadi kesalahan pada server", err)
+		}
+	}
+
+	if _, err := tx.Exec(c.Context(), `UPDATE purchase_orders SET subtotal = $2, total = $2 WHERE id = $1`, poID, total); err != nil {
+		return internalError(c, "terjadi kesalahan pada server", err)
+	}
+
+	if err := tx.Commit(c.Context()); err != nil {
+		return internalError(c, "terjadi kesalahan pada server", err)
+	}
+	return c.Status(fiber.StatusCreated).JSON(fiber.Map{
+		"po_id":     poID,
+		"po_number": poNo,
+		"items":     len(items),
+		"total":     total,
+	})
+}
+
+// CancelOpname cancels a draft or in-progress stock opname.
+func (h *POOpnameHandler) CancelOpname(c *fiber.Ctx) error {
+	id, err := strconv.ParseInt(c.Params("id"), 10, 64)
+	if err != nil || id <= 0 {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "invalid opname id"})
+	}
+	tag, err := h.pool.Exec(c.Context(), `
+		UPDATE stock_opnames
+		SET status = 'cancelled'
+		WHERE id = $1 AND status IN ('draft', 'in_progress')
+	`, id)
+	if err != nil {
+		return internalError(c, "terjadi kesalahan pada server", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "opname tidak ditemukan atau sudah disubmit/dibatalkan"})
+	}
+	return c.JSON(fiber.Map{"status": "cancelled"})
 }

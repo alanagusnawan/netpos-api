@@ -31,7 +31,7 @@ func NewInventoryHandler(repo *repository.InventoryRepo) *InventoryHandler {
 func (h *InventoryHandler) ListWarehouses(c *fiber.Ctx) error {
 	items, err := h.repo.ListWarehouses(c.Context())
 	if err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return internalError(c, "terjadi kesalahan pada server", err)
 	}
 	return c.JSON(fiber.Map{"data": items})
 }
@@ -47,7 +47,7 @@ func (h *InventoryHandler) ListWarehouses(c *fiber.Ctx) error {
 func (h *InventoryHandler) ListAdjustmentReasons(c *fiber.Ctx) error {
 	rows, err := h.repo.ListAdjustmentReasons(c.Context())
 	if err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return internalError(c, "terjadi kesalahan pada server", err)
 	}
 	return c.JSON(fiber.Map{"data": rows})
 }
@@ -73,14 +73,17 @@ func (h *InventoryHandler) ListInventory(c *fiber.Ctx) error {
 	if limit <= 0 || limit > 100 {
 		limit = 20
 	}
+	if offset < 0 {
+		offset = 0
+	}
 
 	items, err := h.repo.ListInventory(c.Context(), whID, limit, offset)
 	if err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return internalError(c, "terjadi kesalahan pada server", err)
 	}
 	total, err := h.repo.CountInventory(c.Context(), whID)
 	if err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return internalError(c, "terjadi kesalahan pada server", err)
 	}
 	return c.JSON(fiber.Map{"data": items, "total": total})
 }
@@ -109,7 +112,7 @@ func (h *InventoryHandler) AdjustStock(c *fiber.Ctx) error {
 		if errors.Is(err, repository.ErrInsufficientStock) {
 			return c.Status(fiber.StatusConflict).JSON(fiber.Map{"error": "stok tidak mencukupi"})
 		}
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return internalError(c, "terjadi kesalahan pada server", err)
 	}
 	return c.JSON(fiber.Map{"status": "adjusted"})
 }

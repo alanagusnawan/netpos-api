@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/url"
 	"strconv"
+	"strings"
 
 	"github.com/gofiber/fiber/v2"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -42,7 +43,7 @@ func (h *ExtraHandler) ListExpenses(c *fiber.Ctx) error {
 		LIMIT 50
 	`, categoryID)
 	if err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return internalError(c, "terjadi kesalahan pada server", err)
 	}
 	defer rows.Close()
 
@@ -65,7 +66,7 @@ func (h *ExtraHandler) ListExpenses(c *fiber.Ctx) error {
 		if err := rows.Scan(&e.ID, &e.ExpenseNo, &e.Description, &e.Amount, &e.Status,
 			&e.ExpenseDate, &e.PaymentMethod, &e.CategoryID, &e.CategoryName,
 			&e.WarehouseID, &e.WarehouseName); err != nil {
-			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+			return internalError(c, "terjadi kesalahan pada server", err)
 		}
 		items = append(items, e)
 	}
@@ -95,7 +96,17 @@ func (h *ExtraHandler) WAReceipt(c *fiber.Ctx) error {
 		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "transaction not found"})
 	}
 
-	phone := c.Query("phone", "")
+	rawPhone := c.Query("phone", "")
+	var digits strings.Builder
+	for _, r := range rawPhone {
+		if r >= '0' && r <= '9' {
+			digits.WriteRune(r)
+		}
+	}
+	phone := digits.String()
+	if strings.HasPrefix(phone, "0") {
+		phone = "62" + phone[1:]
+	}
 	msg := fmt.Sprintf("Terima kasih telah berbelanja! Struk %s total Rp %s", invoiceNo, total.String())
 	waURL := fmt.Sprintf("https://wa.me/%s?text=%s", phone, url.QueryEscape(msg))
 	return c.JSON(fiber.Map{
@@ -152,6 +163,14 @@ func (h *ExtraHandler) CreateExpense(c *fiber.Ctx) error {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "invalid payment_method"})
 	}
 	userID, _ := c.Locals("user_id").(int64)
+	var closedCount int
+	if err := h.pool.QueryRow(c.Context(), `
+		SELECT COUNT(*) FROM fiscal_periods
+		WHERE status = 'closed'
+		  AND COALESCE(NULLIF($1, '')::date, CURRENT_DATE) BETWEEN start_date AND end_date
+	`, body.ExpenseDate).Scan(&closedCount); err == nil && closedCount > 0 {
+		return c.Status(fiber.StatusConflict).JSON(fiber.Map{"error": "periode fiskal untuk tanggal ini sudah ditutup"})
+	}
 	var expNo string
 	_ = h.pool.QueryRow(c.Context(), `SELECT next_sequence('expense')`).Scan(&expNo)
 
@@ -164,7 +183,7 @@ func (h *ExtraHandler) CreateExpense(c *fiber.Ctx) error {
 	`, expNo, body.CategoryID, body.ExpenseDate, body.Description, body.Amount,
 		method, body.WarehouseID, userID).Scan(&id)
 	if err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return internalError(c, "terjadi kesalahan pada server", err)
 	}
 	return c.Status(fiber.StatusCreated).JSON(fiber.Map{"id": id, "expense_no": expNo})
 }

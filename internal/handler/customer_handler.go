@@ -1,8 +1,6 @@
 package handler
 
 import (
-	"strconv"
-
 	"github.com/gofiber/fiber/v2"
 	"github.com/netpos/kasir-api/internal/model"
 	"github.com/netpos/kasir-api/internal/repository"
@@ -31,15 +29,11 @@ func NewCustomerHandler(repo *repository.CustomerRepo) *CustomerHandler {
 // @Security     BearerAuth
 // @Router       /api/customers [get]
 func (h *CustomerHandler) List(c *fiber.Ctx) error {
-	limit, _ := strconv.Atoi(c.Query("limit", "20"))
-	offset, _ := strconv.Atoi(c.Query("offset", "0"))
+	limit, offset := parsePagination(c, 20, 100)
 	search := c.Query("q", "")
-	if limit <= 0 || limit > 100 {
-		limit = 20
-	}
 	items, err := h.repo.List(c.Context(), search, limit, offset)
 	if err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return internalError(c, "terjadi kesalahan pada server", err)
 	}
 	return c.JSON(fiber.Map{"data": items})
 }
@@ -68,7 +62,7 @@ func (h *CustomerHandler) Create(c *fiber.Ctx) error {
 	}
 	id, err := h.repo.Create(c.Context(), req)
 	if err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return internalError(c, "terjadi kesalahan pada server", err)
 	}
 	return c.Status(fiber.StatusCreated).JSON(fiber.Map{"id": id})
 }

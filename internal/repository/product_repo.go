@@ -200,3 +200,39 @@ func (r *ProductRepo) Delete(ctx context.Context, id int64) error {
 	_, err := r.pool.Exec(ctx, `UPDATE products SET deleted_at = NOW() WHERE id = $1 AND deleted_at IS NULL`, id)
 	return err
 }
+
+// BulkUpsert inserts or updates products by SKU inside a single transaction.
+func (r *ProductRepo) BulkUpsert(ctx context.Context, items []model.Product) (int, error) {
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback(ctx)
+
+	count := 0
+	for _, it := range items {
+		unitID := it.UnitID
+		if unitID <= 0 {
+			unitID = 1
+		}
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO products (sku, name, unit_id, price, cost, stock, is_active)
+			VALUES ($1, $2, $3, $4, $5, $6, $7)
+			ON CONFLICT (sku) DO UPDATE SET
+				name = EXCLUDED.name,
+				price = EXCLUDED.price,
+				cost = EXCLUDED.cost,
+				stock = EXCLUDED.stock,
+				is_active = EXCLUDED.is_active,
+				updated_at = NOW()
+		`, it.SKU, it.Name, unitID, it.Price, it.Cost, it.Stock, it.IsActive); err != nil {
+			return 0, err
+		}
+		count++
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return 0, err
+	}
+	return count, nil
+}

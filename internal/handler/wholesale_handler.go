@@ -50,7 +50,7 @@ func (h *WholesaleHandler) ListSalesDocs(c *fiber.Ctx) error {
 		LIMIT $1 OFFSET $2
 	`, limit, offset)
 	if err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return internalError(c, "terjadi kesalahan pada server", err)
 	}
 	defer rows.Close()
 
@@ -74,7 +74,7 @@ func (h *WholesaleHandler) ListSalesDocs(c *fiber.Ctx) error {
 		if err := rows.Scan(&d.ID, &d.DocNo, &d.DocType, &d.Status,
 			&d.CustomerID, &d.CustomerName, &d.WarehouseID, &d.WarehouseName,
 			&d.Total, &d.Note, &d.CreatedAt, &d.ItemCount); err != nil {
-			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+			return internalError(c, "terjadi kesalahan pada server", err)
 		}
 		items = append(items, d)
 	}
@@ -131,7 +131,7 @@ func (h *WholesaleHandler) GetSalesDoc(c *fiber.Ctx) error {
 		ORDER BY sort_order, id
 	`, id)
 	if err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return internalError(c, "terjadi kesalahan pada server", err)
 	}
 	defer rows.Close()
 	doc.Items = []salesDocItem{}
@@ -139,7 +139,7 @@ func (h *WholesaleHandler) GetSalesDoc(c *fiber.Ctx) error {
 		var item salesDocItem
 		if err := rows.Scan(&item.ID, &item.ProductID, &item.ProductName, &item.SKU,
 			&item.Qty, &item.UnitPrice, &item.Discount, &item.Subtotal); err != nil {
-			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+			return internalError(c, "terjadi kesalahan pada server", err)
 		}
 		doc.Items = append(doc.Items, item)
 	}
@@ -177,7 +177,7 @@ func (h *WholesaleHandler) ListFulfillment(c *fiber.Ctx) error {
 		LIMIT 50
 	`)
 	if err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return internalError(c, "terjadi kesalahan pada server", err)
 	}
 	defer rows.Close()
 
@@ -196,7 +196,7 @@ func (h *WholesaleHandler) ListFulfillment(c *fiber.Ctx) error {
 		var t task
 		if err := rows.Scan(&t.ID, &t.TaskNo, &t.TransactionID, &t.InvoiceNo,
 			&t.WarehouseID, &t.WarehouseName, &t.Status, &t.CreatedAt); err != nil {
-			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+			return internalError(c, "terjadi kesalahan pada server", err)
 		}
 		items = append(items, t)
 	}
@@ -224,7 +224,7 @@ func (h *WholesaleHandler) ListAR(c *fiber.Ctx) error {
 		LIMIT 100
 	`)
 	if err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return internalError(c, "terjadi kesalahan pada server", err)
 	}
 	defer rows.Close()
 
@@ -243,7 +243,7 @@ func (h *WholesaleHandler) ListAR(c *fiber.Ctx) error {
 		var a ar
 		if err := rows.Scan(&a.ID, &a.CustomerID, &a.CustomerName, &a.InvoiceNo,
 			&a.Amount, &a.PaidAmount, &a.Status, &a.CreatedAt); err != nil {
-			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+			return internalError(c, "terjadi kesalahan pada server", err)
 		}
 		items = append(items, a)
 	}

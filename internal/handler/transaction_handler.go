@@ -61,16 +61,12 @@ func (h *TransactionHandler) Checkout(c *fiber.Ctx) error {
 // @Security     BearerAuth
 // @Router       /api/transactions [get]
 func (h *TransactionHandler) List(c *fiber.Ctx) error {
-	limit, _ := strconv.Atoi(c.Query("limit", "20"))
-	offset, _ := strconv.Atoi(c.Query("offset", "0"))
+	limit, offset := parsePagination(c, 20, 100)
 	startDate := c.Query("start_date", "")
 	endDate := c.Query("end_date", "")
-	if limit <= 0 || limit > 100 {
-		limit = 20
-	}
 	items, err := h.repo.List(c.Context(), limit, offset, startDate, endDate)
 	if err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return internalError(c, "terjadi kesalahan pada server", err)
 	}
 	return c.JSON(fiber.Map{"data": items})
 }
@@ -95,7 +91,7 @@ func (h *TransactionHandler) Get(c *fiber.Ctx) error {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "transaction not found"})
 		}
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return internalError(c, "terjadi kesalahan pada server", err)
 	}
 	return c.JSON(fiber.Map{"data": detail})
 }

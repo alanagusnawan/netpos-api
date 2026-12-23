@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/gofiber/fiber/v2"
@@ -59,7 +60,7 @@ func (h *POSExtraHandler) HoldTransaction(c *fiber.Ctx) error {
 		VALUES ($1, $2, $3, $4, $5::jsonb, NOW() + INTERVAL '1 day', 'held') RETURNING id
 	`, holdNo, userID, body.StoreID, body.CustomerName, string(raw)).Scan(&id)
 	if err != nil {
-		return c.Status(500).JSON(fiber.Map{"error": err.Error()})
+		return internalError(c, "terjadi kesalahan pada server", err)
 	}
 	return c.Status(201).JSON(fiber.Map{"id": id, "hold_no": holdNo})
 }
@@ -83,7 +84,7 @@ func (h *POSExtraHandler) ListHeld(c *fiber.Ctx) error {
 		ORDER BY id DESC LIMIT 50
 	`)
 	if err != nil {
-		return c.Status(500).JSON(fiber.Map{"error": err.Error()})
+		return internalError(c, "terjadi kesalahan pada server", err)
 	}
 	defer rows.Close()
 	type item struct {
@@ -112,7 +113,7 @@ func (h *POSExtraHandler) ListHeld(c *fiber.Ctx) error {
 func (h *POSExtraHandler) ListGiftCards(c *fiber.Ctx) error {
 	rows, err := h.pool.Query(c.Context(), `SELECT id, code, initial_balance, balance, is_active FROM gift_cards ORDER BY id DESC LIMIT 50`)
 	if err != nil {
-		return c.Status(500).JSON(fiber.Map{"error": err.Error()})
+		return internalError(c, "terjadi kesalahan pada server", err)
 	}
 	defer rows.Close()
 	type item struct {
@@ -141,8 +142,7 @@ func (h *POSExtraHandler) ListGiftCards(c *fiber.Ctx) error {
 // @Success      200     {object}  map[string]interface{}
 // @Router       /api/public/products [get]
 func (h *POSExtraHandler) PublicProducts(c *fiber.Ctx) error {
-	limit, _ := strconv.Atoi(c.Query("limit", "20"))
-	offset, _ := strconv.Atoi(c.Query("offset", "0"))
+	limit, offset := parsePagination(c, 20, 100)
 	rows, err := h.pool.Query(c.Context(), `
 		SELECT id, sku, name, price, stock
 		FROM products
@@ -150,7 +150,7 @@ func (h *POSExtraHandler) PublicProducts(c *fiber.Ctx) error {
 		ORDER BY id DESC LIMIT $1 OFFSET $2
 	`, limit, offset)
 	if err != nil {
-		return c.Status(500).JSON(fiber.Map{"error": err.Error()})
+		return internalError(c, "terjadi kesalahan pada server", err)
 	}
 	defer rows.Close()
 	type item struct {
@@ -168,4 +168,71 @@ func (h *POSExtraHandler) PublicProducts(c *fiber.Ctx) error {
 		}
 	}
 	return c.JSON(fiber.Map{"data": out})
+}
+
+// DeleteHeld discards or marks a held transaction as resumed/cancelled.
+func (h *POSExtraHandler) DeleteHeld(c *fiber.Ctx) error {
+	id, err := strconv.ParseInt(c.Params("id"), 10, 64)
+	if err != nil || id <= 0 {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "invalid held transaction id"})
+	}
+	tag, err := h.pool.Exec(c.Context(), `
+		DELETE FROM held_transactions WHERE id = $1 AND status = 'held'
+	`, id)
+	if err != nil {
+		return internalError(c, "terjadi kesalahan pada server", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "held transaction not found"})
+	}
+	return c.JSON(fiber.Map{"status": "ok"})
+}
+
+// CreateGiftCard issues a new gift card with an initial balance.
+func (h *POSExtraHandler) CreateGiftCard(c *fiber.Ctx) error {
+	var body struct {
+		Code           string          `json:"code"`
+		InitialBalance decimal.Decimal `json:"initial_balance"`
+		ExpiresAt      string          `json:"expires_at"`
+	}
+	if err := c.BodyParser(&body); err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "format request tidak valid"})
+	}
+	code := strings.ToUpper(strings.TrimSpace(body.Code))
+	if code == "" || !body.InitialBalance.IsPositive() {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "code dan initial_balance > 0 wajib diisi"})
+	}
+	var id int64
+	if err := h.pool.QueryRow(c.Context(), `
+		INSERT INTO gift_cards (code, initial_balance, balance, expires_at, is_active)
+		VALUES ($1, $2, $2, NULLIF($3, '')::timestamptz, TRUE)
+		RETURNING id
+	`, code, body.InitialBalance, body.ExpiresAt).Scan(&id); err != nil {
+		return internalError(c, "gagal membuat gift card (kode mungkin sudah terdaftar)", err)
+	}
+	return c.Status(fiber.StatusCreated).JSON(fiber.Map{"id": id, "code": code, "balance": body.InitialBalance})
+}
+
+// TopUpGiftCard adds balance to an existing active gift card.
+func (h *POSExtraHandler) TopUpGiftCard(c *fiber.Ctx) error {
+	id, err := strconv.ParseInt(c.Params("id"), 10, 64)
+	if err != nil || id <= 0 {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "invalid gift card id"})
+	}
+	var body struct {
+		Amount decimal.Decimal `json:"amount"`
+	}
+	if err := c.BodyParser(&body); err != nil || !body.Amount.IsPositive() {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "amount > 0 wajib diisi"})
+	}
+	var newBalance decimal.Decimal
+	if err := h.pool.QueryRow(c.Context(), `
+		UPDATE gift_cards
+		SET balance = balance + $1
+		WHERE id = $2 AND is_active = TRUE
+		RETURNING balance
+	`, body.Amount, id).Scan(&newBalance); err != nil {
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "gift card tidak ditemukan atau tidak aktif"})
+	}
+	return c.JSON(fiber.Map{"id": id, "balance": newBalance})
 }

@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"mime/multipart"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -45,20 +47,14 @@ func (h *ScanOCRHandler) ScanProductImage(c *fiber.Ctx) error {
 	if err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "image file is required"})
 	}
-	f, err := fh.Open()
-	if err != nil {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": err.Error()})
-	}
-	defer f.Close()
-
-	imgBytes, err := io.ReadAll(f)
+	imgBytes, _, err := readValidatedImage(fh)
 	if err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": err.Error()})
 	}
 
 	vec, err := h.scanner.ExtractEmbedding(imgBytes)
 	if err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return internalError(c, "terjadi kesalahan pada server", err)
 	}
 
 	vecStr := formatPgVector(vec)
@@ -82,7 +78,7 @@ ORDER BY pe.embedding <=> $1::vector
 LIMIT 5
 	`, vecStr)
 	if err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return internalError(c, "terjadi kesalahan pada server", err)
 	}
 	defer rows.Close()
 
@@ -99,7 +95,7 @@ LIMIT 5
 	for rows.Next() {
 		var p candidate
 		if err := rows.Scan(&p.ID, &p.SKU, &p.Name, &p.Price, &p.Stock, &p.ImageURL, &p.SimilarityPercentage); err != nil {
-			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+			return internalError(c, "terjadi kesalahan pada server", err)
 		}
 		candidates = append(candidates, p)
 	}
@@ -147,20 +143,14 @@ func (h *ScanOCRHandler) OCRExpenseReceipt(c *fiber.Ctx) error {
 	if err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "image file is required"})
 	}
-	f, err := fh.Open()
-	if err != nil {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": err.Error()})
-	}
-	defer f.Close()
-
-	imgBytes, err := io.ReadAll(f)
+	imgBytes, _, err := readValidatedImage(fh)
 	if err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": err.Error()})
 	}
 
 	res, err := ocr.ParseReceiptImage(imgBytes)
 	if err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return internalError(c, "terjadi kesalahan pada server", err)
 	}
 	return c.JSON(res)
 }
@@ -219,7 +209,7 @@ func (h *ScanOCRHandler) ConfirmExpenseWithStock(c *fiber.Ctx) error {
 
 	tx, err := h.pool.Begin(c.Context())
 	if err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return internalError(c, "terjadi kesalahan pada server", err)
 	}
 	defer tx.Rollback(c.Context())
 
@@ -246,7 +236,7 @@ func (h *ScanOCRHandler) ConfirmExpenseWithStock(c *fiber.Ctx) error {
 		VALUES ($1, $2, CURRENT_DATE, $3, $4, $5, $6, $7)
 		RETURNING id
 	`, expNo, req.CategoryID, desc, total, method, req.WarehouseID, userID).Scan(&expenseID); err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return internalError(c, "terjadi kesalahan pada server", err)
 	}
 
 	updatedProducts := make([]int64, 0, len(req.Items))
@@ -271,7 +261,7 @@ func (h *ScanOCRHandler) ConfirmExpenseWithStock(c *fiber.Ctx) error {
 					VALUES ($1, $2, 1, $3, $4, 0)
 					RETURNING id
 				`, sku, it.Name, it.CostPrice, it.CostPrice).Scan(&prodID); err != nil {
-					return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+					return internalError(c, "terjadi kesalahan pada server", err)
 				}
 			}
 		}
@@ -279,7 +269,7 @@ func (h *ScanOCRHandler) ConfirmExpenseWithStock(c *fiber.Ctx) error {
 		if _, err := tx.Exec(c.Context(), `
 			UPDATE products SET cost = $1, updated_at = NOW() WHERE id = $2
 		`, it.CostPrice, prodID); err != nil {
-			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+			return internalError(c, "terjadi kesalahan pada server", err)
 		}
 
 		before := 0
@@ -311,7 +301,7 @@ func (h *ScanOCRHandler) ConfirmExpenseWithStock(c *fiber.Ctx) error {
 			`, it.Qty, newAvg, prodID, req.WarehouseID)
 		}
 		if err != nil {
-			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+			return internalError(c, "terjadi kesalahan pada server", err)
 		}
 
 		if _, err := tx.Exec(c.Context(), `
@@ -321,13 +311,13 @@ func (h *ScanOCRHandler) ConfirmExpenseWithStock(c *fiber.Ctx) error {
 			VALUES ($1, $2, 'purchase_in', $3, $4, $5, $6, 'expense', $7, $8, $9)
 		`, prodID, req.WarehouseID, it.Qty, before, before+it.Qty,
 			it.CostPrice, expenseID, desc, userID); err != nil {
-			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+			return internalError(c, "terjadi kesalahan pada server", err)
 		}
 		updatedProducts = append(updatedProducts, prodID)
 	}
 
 	if err := tx.Commit(c.Context()); err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return internalError(c, "terjadi kesalahan pada server", err)
 	}
 
 	return c.Status(fiber.StatusCreated).JSON(fiber.Map{
@@ -373,29 +363,19 @@ func (h *ScanOCRHandler) UploadProductImage(c *fiber.Ctx) error {
 	if err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "image file is required"})
 	}
-	f, err := fh.Open()
+	imgBytes, safeExt, err := readValidatedImage(fh)
 	if err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": err.Error()})
 	}
-	defer f.Close()
-
-	imgBytes, err := io.ReadAll(f)
-	if err != nil {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": err.Error()})
-	}
-
-	ext := filepath.Ext(fh.Filename)
-	if ext == "" {
-		ext = ".jpg"
-	}
+	ext := safeExt
 	dir := filepath.Join("uploads", "products")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return internalError(c, "terjadi kesalahan pada server", err)
 	}
 	filename := fmt.Sprintf("product_%d_%d%s", productID, time.Now().UnixMilli(), ext)
 	fullPath := filepath.Join(dir, filename)
 	if err := os.WriteFile(fullPath, imgBytes, 0o644); err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return internalError(c, "terjadi kesalahan pada server", err)
 	}
 
 	imageURL := "/uploads/products/" + filename
@@ -403,7 +383,7 @@ func (h *ScanOCRHandler) UploadProductImage(c *fiber.Ctx) error {
 		UPDATE products SET image_url = $1, updated_at = NOW()
 		WHERE id = $2 AND deleted_at IS NULL
 	`, imageURL, productID); err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return internalError(c, "terjadi kesalahan pada server", err)
 	}
 
 	embeddingSaved := false
@@ -438,4 +418,39 @@ func nameMatchesOCR(productName, ocrText string) bool {
 		}
 	}
 	return false
+}
+
+const maxImageUploadBytes = 10 * 1024 * 1024 // 10 MB
+
+// readValidatedImage validates image size and actual MIME content type (JPEG/PNG/WebP),
+// returning the raw bytes and a safe canonical file extension.
+func readValidatedImage(fh *multipart.FileHeader) ([]byte, string, error) {
+	if fh.Size > maxImageUploadBytes {
+		return nil, "", errors.New("ukuran gambar maksimal 10MB")
+	}
+	f, err := fh.Open()
+	if err != nil {
+		return nil, "", errors.New("gagal membaca file gambar")
+	}
+	defer f.Close()
+
+	imgBytes, err := io.ReadAll(io.LimitReader(f, maxImageUploadBytes+1))
+	if err != nil {
+		return nil, "", errors.New("gagal membaca file gambar")
+	}
+	if int64(len(imgBytes)) > maxImageUploadBytes {
+		return nil, "", errors.New("ukuran gambar maksimal 10MB")
+	}
+
+	ct := http.DetectContentType(imgBytes)
+	switch ct {
+	case "image/jpeg":
+		return imgBytes, ".jpg", nil
+	case "image/png":
+		return imgBytes, ".png", nil
+	case "image/webp":
+		return imgBytes, ".webp", nil
+	default:
+		return nil, "", fmt.Errorf("format gambar tidak didukung (%s); gunakan JPEG, PNG, atau WebP", ct)
+	}
 }

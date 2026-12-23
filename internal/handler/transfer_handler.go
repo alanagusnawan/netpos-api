@@ -34,7 +34,7 @@ func (h *TransferHandler) LowStock(c *fiber.Ctx) error {
 		LIMIT 50
 	`)
 	if err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return internalError(c, "terjadi kesalahan pada server", err)
 	}
 	defer rows.Close()
 
@@ -49,7 +49,7 @@ func (h *TransferHandler) LowStock(c *fiber.Ctx) error {
 	for rows.Next() {
 		var it lowItem
 		if err := rows.Scan(&it.ID, &it.SKU, &it.Name, &it.Stock, &it.MinStock); err != nil {
-			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+			return internalError(c, "terjadi kesalahan pada server", err)
 		}
 		items = append(items, it)
 	}
@@ -68,11 +68,7 @@ func (h *TransferHandler) LowStock(c *fiber.Ctx) error {
 // @Security     BearerAuth
 // @Router       /api/transfers [get]
 func (h *TransferHandler) ListTransfers(c *fiber.Ctx) error {
-	limit, _ := strconv.Atoi(c.Query("limit", "20"))
-	offset, _ := strconv.Atoi(c.Query("offset", "0"))
-	if limit <= 0 || limit > 100 {
-		limit = 20
-	}
+	limit, offset := parsePagination(c, 20, 100)
 	rows, err := h.pool.Query(c.Context(), `
 		SELECT t.id, t.transfer_no, t.from_warehouse_id, fw.name,
 		       t.to_warehouse_id, tw.name, t.status::text,
@@ -84,7 +80,7 @@ func (h *TransferHandler) ListTransfers(c *fiber.Ctx) error {
 		LIMIT $1 OFFSET $2
 	`, limit, offset)
 	if err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return internalError(c, "terjadi kesalahan pada server", err)
 	}
 
 	type trfItem struct {
@@ -115,7 +111,7 @@ func (h *TransferHandler) ListTransfers(c *fiber.Ctx) error {
 		if err := rows.Scan(&t.ID, &t.TransferNo, &t.FromWarehouseID, &t.FromName,
 			&t.ToWarehouseID, &t.ToName, &t.Status, &t.Note, &t.CreatedAt); err != nil {
 			rows.Close()
-			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+			return internalError(c, "terjadi kesalahan pada server", err)
 		}
 		t.Items = []trfItem{}
 		index[t.ID] = len(items)
@@ -123,7 +119,7 @@ func (h *TransferHandler) ListTransfers(c *fiber.Ctx) error {
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return internalError(c, "terjadi kesalahan pada server", err)
 	}
 
 	if len(items) > 0 {
@@ -140,7 +136,7 @@ func (h *TransferHandler) ListTransfers(c *fiber.Ctx) error {
 			ORDER BY ti.id
 		`, ids)
 		if err != nil {
-			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+			return internalError(c, "terjadi kesalahan pada server", err)
 		}
 		for itemRows.Next() {
 			var transferID int64
@@ -148,7 +144,7 @@ func (h *TransferHandler) ListTransfers(c *fiber.Ctx) error {
 			if err := itemRows.Scan(&transferID, &it.ProductID, &it.ProductName, &it.SKU,
 				&it.QtyRequested, &it.QtySent, &it.QtyReceived, &it.QtyInTransit); err != nil {
 				itemRows.Close()
-				return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+				return internalError(c, "terjadi kesalahan pada server", err)
 			}
 			if i, ok := index[transferID]; ok {
 				items[i].Items = append(items[i].Items, it)
@@ -182,7 +178,23 @@ func (h *TransferHandler) CreateTransfer(c *fiber.Ctx) error {
 		} `json:"items"`
 	}
 	if err := c.BodyParser(&body); err != nil {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": err.Error()})
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "format request tidak valid"})
+	}
+	if body.FromWarehouseID <= 0 || body.ToWarehouseID <= 0 {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "gudang asal dan tujuan wajib dipilih"})
+	}
+	if body.FromWarehouseID == body.ToWarehouseID {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "gudang asal dan tujuan tidak boleh sama"})
+	}
+	hasValidItem := false
+	for _, it := range body.Items {
+		if it.ProductID > 0 && it.Qty > 0 {
+			hasValidItem = true
+			break
+		}
+	}
+	if !hasValidItem {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "minimal 1 item produk dengan qty > 0 wajib diisi"})
 	}
 	userID, _ := c.Locals("user_id").(int64)
 	var trfNo string
@@ -190,7 +202,7 @@ func (h *TransferHandler) CreateTransfer(c *fiber.Ctx) error {
 
 	tx, err := h.pool.Begin(c.Context())
 	if err != nil {
-		return c.Status(500).JSON(fiber.Map{"error": err.Error()})
+		return internalError(c, "terjadi kesalahan pada server", err)
 	}
 	defer tx.Rollback(c.Context())
 
@@ -201,7 +213,7 @@ func (h *TransferHandler) CreateTransfer(c *fiber.Ctx) error {
 		RETURNING id
 	`, trfNo, body.FromWarehouseID, body.ToWarehouseID, body.Note, userID).Scan(&id)
 	if err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return internalError(c, "terjadi kesalahan pada server", err)
 	}
 
 	for _, it := range body.Items {
@@ -210,12 +222,12 @@ func (h *TransferHandler) CreateTransfer(c *fiber.Ctx) error {
 				INSERT INTO stock_transfer_items (transfer_id, product_id, qty_requested)
 				VALUES ($1, $2, $3)
 			`, id, it.ProductID, it.Qty); err != nil {
-				return c.Status(500).JSON(fiber.Map{"error": err.Error()})
+				return internalError(c, "terjadi kesalahan pada server", err)
 			}
 		}
 	}
 	if err := tx.Commit(c.Context()); err != nil {
-		return c.Status(500).JSON(fiber.Map{"error": err.Error()})
+		return internalError(c, "terjadi kesalahan pada server", err)
 	}
 	return c.Status(fiber.StatusCreated).JSON(fiber.Map{"id": id})
 }
@@ -234,7 +246,7 @@ func (h *TransferHandler) SendTransfer(c *fiber.Ctx) error {
 
 	tx, err := h.pool.Begin(c.Context())
 	if err != nil {
-		return c.Status(500).JSON(fiber.Map{"error": err.Error()})
+		return internalError(c, "terjadi kesalahan pada server", err)
 	}
 	defer tx.Rollback(c.Context())
 
@@ -259,13 +271,13 @@ func (h *TransferHandler) SendTransfer(c *fiber.Ctx) error {
 		SELECT product_id, qty_requested FROM stock_transfer_items WHERE transfer_id = $1
 	`, id)
 	if err != nil {
-		return c.Status(500).JSON(fiber.Map{"error": err.Error()})
+		return internalError(c, "terjadi kesalahan pada server", err)
 	}
 	for rows.Next() {
 		var it item
 		if err := rows.Scan(&it.ProductID, &it.Qty); err != nil {
 			rows.Close()
-			return c.Status(500).JSON(fiber.Map{"error": err.Error()})
+			return internalError(c, "terjadi kesalahan pada server", err)
 		}
 		items = append(items, it)
 	}
@@ -277,7 +289,7 @@ func (h *TransferHandler) SendTransfer(c *fiber.Ctx) error {
 			WHERE product_id = $2 AND warehouse_id = $3 AND variant_id IS NULL AND stock >= $1
 		`, it.Qty, it.ProductID, fromWarehouseID)
 		if err != nil {
-			return c.Status(500).JSON(fiber.Map{"error": err.Error()})
+			return internalError(c, "terjadi kesalahan pada server", err)
 		}
 		if tag.RowsAffected() == 0 {
 			return c.Status(409).JSON(fiber.Map{"error": "stok gudang asal tidak mencukupi"})
@@ -286,7 +298,7 @@ func (h *TransferHandler) SendTransfer(c *fiber.Ctx) error {
 			UPDATE stock_transfer_items SET qty_sent = $1, qty_in_transit = $1
 			WHERE transfer_id = $2 AND product_id = $3
 		`, it.Qty, id, it.ProductID); err != nil {
-			return c.Status(500).JSON(fiber.Map{"error": err.Error()})
+			return internalError(c, "terjadi kesalahan pada server", err)
 		}
 	}
 
@@ -295,11 +307,11 @@ func (h *TransferHandler) SendTransfer(c *fiber.Ctx) error {
 		SET status = 'in_transit', sent_at = NOW(), sent_by = $2
 		WHERE id = $1
 	`, id, userID); err != nil {
-		return c.Status(500).JSON(fiber.Map{"error": err.Error()})
+		return internalError(c, "terjadi kesalahan pada server", err)
 	}
 
 	if err := tx.Commit(c.Context()); err != nil {
-		return c.Status(500).JSON(fiber.Map{"error": err.Error()})
+		return internalError(c, "terjadi kesalahan pada server", err)
 	}
 	return c.JSON(fiber.Map{"status": "in_transit"})
 }
@@ -318,7 +330,7 @@ func (h *TransferHandler) ReceiveTransfer(c *fiber.Ctx) error {
 
 	tx, err := h.pool.Begin(c.Context())
 	if err != nil {
-		return c.Status(500).JSON(fiber.Map{"error": err.Error()})
+		return internalError(c, "terjadi kesalahan pada server", err)
 	}
 	defer tx.Rollback(c.Context())
 
@@ -343,13 +355,13 @@ func (h *TransferHandler) ReceiveTransfer(c *fiber.Ctx) error {
 		SELECT product_id, qty_in_transit FROM stock_transfer_items WHERE transfer_id = $1
 	`, id)
 	if err != nil {
-		return c.Status(500).JSON(fiber.Map{"error": err.Error()})
+		return internalError(c, "terjadi kesalahan pada server", err)
 	}
 	for rows.Next() {
 		var it item
 		if err := rows.Scan(&it.ProductID, &it.Qty); err != nil {
 			rows.Close()
-			return c.Status(500).JSON(fiber.Map{"error": err.Error()})
+			return internalError(c, "terjadi kesalahan pada server", err)
 		}
 		items = append(items, it)
 	}
@@ -364,21 +376,21 @@ func (h *TransferHandler) ReceiveTransfer(c *fiber.Ctx) error {
 			WHERE product_id = $2 AND warehouse_id = $3 AND variant_id IS NULL
 		`, it.Qty, it.ProductID, toWarehouseID)
 		if err != nil {
-			return c.Status(500).JSON(fiber.Map{"error": err.Error()})
+			return internalError(c, "terjadi kesalahan pada server", err)
 		}
 		if tag.RowsAffected() == 0 {
 			if _, err := tx.Exec(c.Context(), `
 				INSERT INTO inventory (product_id, warehouse_id, stock)
 				VALUES ($1, $2, $3)
 			`, it.ProductID, toWarehouseID, it.Qty); err != nil {
-				return c.Status(500).JSON(fiber.Map{"error": err.Error()})
+				return internalError(c, "terjadi kesalahan pada server", err)
 			}
 		}
 		if _, err := tx.Exec(c.Context(), `
 			UPDATE stock_transfer_items SET qty_received = $1, qty_in_transit = 0
 			WHERE transfer_id = $2 AND product_id = $3
 		`, it.Qty, id, it.ProductID); err != nil {
-			return c.Status(500).JSON(fiber.Map{"error": err.Error()})
+			return internalError(c, "terjadi kesalahan pada server", err)
 		}
 	}
 
@@ -387,11 +399,11 @@ func (h *TransferHandler) ReceiveTransfer(c *fiber.Ctx) error {
 		SET status = 'received', received_at = NOW(), received_by = $2
 		WHERE id = $1
 	`, id, userID); err != nil {
-		return c.Status(500).JSON(fiber.Map{"error": err.Error()})
+		return internalError(c, "terjadi kesalahan pada server", err)
 	}
 
 	if err := tx.Commit(c.Context()); err != nil {
-		return c.Status(500).JSON(fiber.Map{"error": err.Error()})
+		return internalError(c, "terjadi kesalahan pada server", err)
 	}
 	return c.JSON(fiber.Map{"status": "received"})
 }

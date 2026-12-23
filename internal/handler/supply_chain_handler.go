@@ -1,7 +1,9 @@
 package handler
 
 import (
+	"fmt"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/gofiber/fiber/v2"
@@ -85,13 +87,13 @@ func (h *SupplyChainHandler) CreateSalesDoc(c *fiber.Ctx) error {
 	userID, _ := c.Locals("user_id").(int64)
 	tx, err := h.pool.Begin(c.Context())
 	if err != nil {
-		return c.Status(500).JSON(fiber.Map{"error": err.Error()})
+		return internalError(c, "terjadi kesalahan pada server", err)
 	}
 	defer tx.Rollback(c.Context())
 
 	var docNo string
 	if err := tx.QueryRow(c.Context(), `SELECT next_sequence('customer_order')`).Scan(&docNo); err != nil {
-		return c.Status(500).JSON(fiber.Map{"error": err.Error()})
+		return internalError(c, "terjadi kesalahan pada server", err)
 	}
 	var id int64
 	err = tx.QueryRow(c.Context(), `
@@ -101,7 +103,7 @@ func (h *SupplyChainHandler) CreateSalesDoc(c *fiber.Ctx) error {
 	`, docNo, body.DocType, body.CustomerID, body.WarehouseID, userID,
 		subtotal, total, body.Note).Scan(&id)
 	if err != nil {
-		return c.Status(500).JSON(fiber.Map{"error": err.Error()})
+		return internalError(c, "terjadi kesalahan pada server", err)
 	}
 	for i, item := range body.Items {
 		var name, sku string
@@ -120,12 +122,12 @@ func (h *SupplyChainHandler) CreateSalesDoc(c *fiber.Ctx) error {
 			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
 		`, id, item.ProductID, name, sku, unitID, item.Qty, item.UnitPrice,
 			item.Discount, line, i); err != nil {
-			return c.Status(500).JSON(fiber.Map{"error": err.Error()})
+			return internalError(c, "terjadi kesalahan pada server", err)
 		}
 	}
 
 	if err := tx.Commit(c.Context()); err != nil {
-		return c.Status(500).JSON(fiber.Map{"error": err.Error()})
+		return internalError(c, "terjadi kesalahan pada server", err)
 	}
 	return c.Status(201).JSON(fiber.Map{
 		"id":       id,
@@ -174,7 +176,7 @@ func (h *SupplyChainHandler) UpdateSalesDocStatus(c *fiber.Ctx) error {
 		return c.Status(400).JSON(fiber.Map{"error": "status must be sent, approved, or cancelled"})
 	}
 	if err != nil {
-		return c.Status(500).JSON(fiber.Map{"error": err.Error()})
+		return internalError(c, "terjadi kesalahan pada server", err)
 	}
 	if res.RowsAffected() == 0 {
 		return c.Status(404).JSON(fiber.Map{"error": "sales document not found"})
@@ -202,7 +204,7 @@ func (h *SupplyChainHandler) PickFulfillment(c *fiber.Ctx) error {
 		WHERE id = $1 AND status IN ('pending', 'picking')
 	`, id, userID)
 	if err != nil {
-		return c.Status(500).JSON(fiber.Map{"error": err.Error()})
+		return internalError(c, "terjadi kesalahan pada server", err)
 	}
 	if tag.RowsAffected() == 0 {
 		return c.Status(404).JSON(fiber.Map{"error": "task not found or already processed"})
@@ -230,7 +232,7 @@ func (h *SupplyChainHandler) HandoverFulfillment(c *fiber.Ctx) error {
 		WHERE id = $1 AND status IN ('pending', 'picking', 'ready')
 	`, id, userID)
 	if err != nil {
-		return c.Status(500).JSON(fiber.Map{"error": err.Error()})
+		return internalError(c, "terjadi kesalahan pada server", err)
 	}
 	if tag.RowsAffected() == 0 {
 		return c.Status(404).JSON(fiber.Map{"error": "task not found or already handed over"})
@@ -249,16 +251,19 @@ func (h *SupplyChainHandler) HandoverFulfillment(c *fiber.Ctx) error {
 // @Security     BearerAuth
 // @Router       /api/ar/{id}/pay [post]
 func (h *SupplyChainHandler) PayAR(c *fiber.Ctx) error {
-	id, _ := strconv.ParseInt(c.Params("id"), 10, 64)
+	id, err := strconv.ParseInt(c.Params("id"), 10, 64)
+	if err != nil || id <= 0 {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "invalid transaction id"})
+	}
 	var body struct {
 		Amount decimal.Decimal `json:"amount"`
 	}
 	if err := c.BodyParser(&body); err != nil || !body.Amount.IsPositive() {
-		return c.Status(400).JSON(fiber.Map{"error": "valid amount is required"})
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "valid amount is required"})
 	}
 	tx, err := h.pool.Begin(c.Context())
 	if err != nil {
-		return c.Status(500).JSON(fiber.Map{"error": err.Error()})
+		return internalError(c, "terjadi kesalahan pada server", err)
 	}
 	defer tx.Rollback(c.Context())
 
@@ -267,17 +272,19 @@ func (h *SupplyChainHandler) PayAR(c *fiber.Ctx) error {
 		UPDATE transactions
 		SET paid_amount = COALESCE(paid_amount, 0) + $1,
 		    payment_status = CASE WHEN COALESCE(paid_amount, 0) + $1 >= total THEN 'paid'::payment_status ELSE 'partial'::payment_status END
-		WHERE id = $2
+		WHERE id = $2 AND payment_status <> 'paid'::payment_status
 		RETURNING customer_id
 	`, body.Amount, id).Scan(&custID)
 	if err != nil {
-		return c.Status(500).JSON(fiber.Map{"error": err.Error()})
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "transaksi tidak ditemukan atau sudah lunas"})
 	}
 	if custID != nil && *custID > 0 {
-		_, _ = tx.Exec(c.Context(), `UPDATE customers SET current_debt = GREATEST(0, COALESCE(current_debt, 0) - $1) WHERE id = $2`, body.Amount, *custID)
+		if _, err := tx.Exec(c.Context(), `UPDATE customers SET current_debt = GREATEST(0, COALESCE(current_debt, 0) - $1) WHERE id = $2`, body.Amount, *custID); err != nil {
+			return internalError(c, "terjadi kesalahan pada server", err)
+		}
 	}
 	if err := tx.Commit(c.Context()); err != nil {
-		return c.Status(500).JSON(fiber.Map{"error": err.Error()})
+		return internalError(c, "terjadi kesalahan pada server", err)
 	}
 	return c.JSON(fiber.Map{"status": "paid"})
 }
@@ -292,7 +299,7 @@ func (h *SupplyChainHandler) PayAR(c *fiber.Ctx) error {
 func (h *SupplyChainHandler) ListReturns(c *fiber.Ctx) error {
 	rows, err := h.pool.Query(c.Context(), `SELECT id, return_no, COALESCE(transaction_id, 0), total_refund, type::text FROM returns ORDER BY id DESC LIMIT 50`)
 	if err != nil {
-		return c.Status(500).JSON(fiber.Map{"error": err.Error()})
+		return internalError(c, "terjadi kesalahan pada server", err)
 	}
 	defer rows.Close()
 	type item struct {
@@ -331,7 +338,7 @@ func (h *SupplyChainHandler) ListStockMovements(c *fiber.Ctx) error {
 		LIMIT 50
 	`)
 	if err != nil {
-		return c.Status(500).JSON(fiber.Map{"error": err.Error()})
+		return internalError(c, "terjadi kesalahan pada server", err)
 	}
 	defer rows.Close()
 	type item struct {
@@ -368,7 +375,7 @@ func (h *SupplyChainHandler) ListStockMovements(c *fiber.Ctx) error {
 func (h *SupplyChainHandler) ListDeliveryRoutes(c *fiber.Ctx) error {
 	rows, err := h.pool.Query(c.Context(), `SELECT id, route_no, status::text FROM delivery_routes ORDER BY id DESC LIMIT 50`)
 	if err != nil {
-		return c.Status(500).JSON(fiber.Map{"error": err.Error()})
+		return internalError(c, "terjadi kesalahan pada server", err)
 	}
 	defer rows.Close()
 	type item struct {
@@ -381,6 +388,367 @@ func (h *SupplyChainHandler) ListDeliveryRoutes(c *fiber.Ctx) error {
 		var it item
 		if rows.Scan(&it.ID, &it.RouteNo, &it.Status) == nil {
 			out = append(out, it)
+		}
+	}
+	return c.JSON(fiber.Map{"data": out})
+}
+
+// CreateReturn processes a customer sales return/refund and restores warehouse stock atomically.
+func (h *SupplyChainHandler) CreateReturn(c *fiber.Ctx) error {
+	var body struct {
+		TransactionID int64  `json:"transaction_id"`
+		WarehouseID   int64  `json:"warehouse_id"`
+		Type          string `json:"type"`
+		Reason        string `json:"reason"`
+		Items         []struct {
+			ProductID int64           `json:"product_id"`
+			Qty       int             `json:"qty"`
+			UnitPrice decimal.Decimal `json:"unit_price"`
+		} `json:"items"`
+	}
+	if err := c.BodyParser(&body); err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "format request tidak valid"})
+	}
+	if body.TransactionID <= 0 || len(body.Items) == 0 {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "transaction_id dan minimal 1 item retur wajib diisi"})
+	}
+	if body.WarehouseID <= 0 {
+		body.WarehouseID = 1
+	}
+	retType := strings.ToLower(strings.TrimSpace(body.Type))
+	if retType == "" {
+		retType = "refund"
+	}
+	switch retType {
+	case "refund", "exchange", "store_credit":
+	default:
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "type retur tidak valid (refund/exchange/store_credit)"})
+	}
+
+	totalRefund := decimal.Zero
+	for _, it := range body.Items {
+		if it.ProductID <= 0 || it.Qty <= 0 || it.UnitPrice.IsNegative() {
+			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "setiap item retur harus memiliki product_id > 0, qty > 0, dan unit_price >= 0"})
+		}
+		totalRefund = totalRefund.Add(it.UnitPrice.Mul(decimal.NewFromInt(int64(it.Qty))))
+	}
+
+	tx, err := h.pool.Begin(c.Context())
+	if err != nil {
+		return internalError(c, "terjadi kesalahan pada server", err)
+	}
+	defer tx.Rollback(c.Context())
+
+	var txStatus string
+	if err := tx.QueryRow(c.Context(), `SELECT status::text FROM transactions WHERE id = $1`, body.TransactionID).Scan(&txStatus); err != nil {
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "transaksi tidak ditemukan"})
+	}
+	if txStatus != "completed" {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "hanya transaksi completed yang dapat diretur"})
+	}
+
+	userID, _ := c.Locals("user_id").(int64)
+	retNo := fmt.Sprintf("RET-%d-%d", body.TransactionID, time.Now().UnixNano()%100000)
+
+	var retID int64
+	err = tx.QueryRow(c.Context(), `
+		INSERT INTO returns (return_no, source, transaction_id, type, reason, total_refund, processed_by)
+		VALUES ($1, 'customer'::return_source, $2, $3::return_type, $4, $5, NULLIF($6, 0))
+		RETURNING id
+	`, retNo, body.TransactionID, retType, body.Reason, totalRefund, userID).Scan(&retID)
+	if err != nil {
+		return internalError(c, "terjadi kesalahan pada server", err)
+	}
+
+	for _, it := range body.Items {
+		if _, err := tx.Exec(c.Context(), `
+			INSERT INTO return_items (return_id, product_id, qty, refund_amount)
+			VALUES ($1, $2, $3, $4)
+		`, retID, it.ProductID, it.Qty, it.UnitPrice.Mul(decimal.NewFromInt(int64(it.Qty)))); err != nil {
+			return internalError(c, "terjadi kesalahan pada server", err)
+		}
+		var stockAfter int
+		if err := tx.QueryRow(c.Context(), `
+			INSERT INTO inventory (product_id, warehouse_id, stock)
+			VALUES ($1, $2, $3)
+			ON CONFLICT (product_id, warehouse_id)
+			DO UPDATE SET stock = inventory.stock + $3, updated_at = NOW()
+			RETURNING stock
+		`, it.ProductID, body.WarehouseID, it.Qty).Scan(&stockAfter); err != nil {
+			return internalError(c, "terjadi kesalahan pada server", err)
+		}
+		if _, err := tx.Exec(c.Context(), `
+			INSERT INTO stock_movements (product_id, warehouse_id, qty, stock_before, stock_after, type, reference_type, reference_id, note, created_by)
+			VALUES ($1, $2, $3, $4, $5, 'return_in', 'return', $6, $7, NULLIF($8, 0))
+		`, it.ProductID, body.WarehouseID, it.Qty, stockAfter-it.Qty, stockAfter, retID, body.Reason, userID); err != nil {
+			return internalError(c, "terjadi kesalahan pada server", err)
+		}
+	}
+
+	if err := tx.Commit(c.Context()); err != nil {
+		return internalError(c, "terjadi kesalahan pada server", err)
+	}
+	return c.Status(fiber.StatusCreated).JSON(fiber.Map{
+		"id":           retID,
+		"return_no":    retNo,
+		"total_refund": totalRefund,
+	})
+}
+
+// ListAP lists outstanding supplier payables from purchase orders.
+func (h *SupplyChainHandler) ListAP(c *fiber.Ctx) error {
+	limit, offset := parsePagination(c, 20, 100)
+	rows, err := h.pool.Query(c.Context(), `
+		SELECT po.id, po.po_number, po.supplier_id, s.name,
+		       po.total,
+		       COALESCE((SELECT SUM(spa.amount) FROM supplier_payment_allocations spa WHERE spa.po_id = po.id), 0) AS paid_amount,
+		       po.status::text, po.created_at
+		FROM purchase_orders po
+		JOIN suppliers s ON s.id = po.supplier_id
+		WHERE po.status <> 'cancelled'
+		ORDER BY po.id DESC
+		LIMIT $1 OFFSET $2
+	`, limit, offset)
+	if err != nil {
+		return internalError(c, "terjadi kesalahan pada server", err)
+	}
+	defer rows.Close()
+
+	type item struct {
+		ID           int64           `json:"id"`
+		PONumber     string          `json:"po_number"`
+		SupplierID   int64           `json:"supplier_id"`
+		SupplierName string          `json:"supplier_name"`
+		Total        decimal.Decimal `json:"total"`
+		PaidAmount   decimal.Decimal `json:"paid_amount"`
+		Status       string          `json:"status"`
+		CreatedAt    time.Time       `json:"created_at"`
+	}
+	var out []item
+	for rows.Next() {
+		var it item
+		if rows.Scan(&it.ID, &it.PONumber, &it.SupplierID, &it.SupplierName, &it.Total, &it.PaidAmount, &it.Status, &it.CreatedAt) == nil {
+			out = append(out, it)
+		}
+	}
+	return c.JSON(fiber.Map{"data": out})
+}
+
+// PayAP records a supplier payment allocated to a purchase order atomically.
+func (h *SupplyChainHandler) PayAP(c *fiber.Ctx) error {
+	poID, err := strconv.ParseInt(c.Params("id"), 10, 64)
+	if err != nil || poID <= 0 {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "invalid purchase order id"})
+	}
+	var body struct {
+		Amount      decimal.Decimal `json:"amount"`
+		Method      string          `json:"method"`
+		ReferenceNo string          `json:"reference_no"`
+		Note        string          `json:"note"`
+	}
+	if err := c.BodyParser(&body); err != nil || !body.Amount.IsPositive() {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "valid amount is required"})
+	}
+	method := strings.ToLower(strings.TrimSpace(body.Method))
+	if method == "" {
+		method = "transfer"
+	}
+	if !validPaymentMethods[method] {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "invalid payment method"})
+	}
+
+	tx, err := h.pool.Begin(c.Context())
+	if err != nil {
+		return internalError(c, "terjadi kesalahan pada server", err)
+	}
+	defer tx.Rollback(c.Context())
+
+	var supplierID int64
+	if err := tx.QueryRow(c.Context(), `
+		SELECT supplier_id FROM purchase_orders WHERE id = $1 AND status <> 'cancelled'
+	`, poID).Scan(&supplierID); err != nil {
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "purchase order not found"})
+	}
+
+	userID, _ := c.Locals("user_id").(int64)
+	payNo := fmt.Sprintf("AP-%d-%d", poID, time.Now().UnixNano()%100000)
+
+	var payID int64
+	if err := tx.QueryRow(c.Context(), `
+		INSERT INTO supplier_payments (payment_no, supplier_id, amount, method, reference_no, paid_by, note)
+		VALUES ($1, $2, $3, $4::payment_method, $5, NULLIF($6, 0), $7)
+		RETURNING id
+	`, payNo, supplierID, body.Amount, method, body.ReferenceNo, userID, body.Note).Scan(&payID); err != nil {
+		return internalError(c, "terjadi kesalahan pada server", err)
+	}
+
+	if _, err := tx.Exec(c.Context(), `
+		INSERT INTO supplier_payment_allocations (payment_id, po_id, amount)
+		VALUES ($1, $2, $3)
+	`, payID, poID, body.Amount); err != nil {
+		return internalError(c, "terjadi kesalahan pada server", err)
+	}
+
+	if err := tx.Commit(c.Context()); err != nil {
+		return internalError(c, "terjadi kesalahan pada server", err)
+	}
+	return c.Status(fiber.StatusCreated).JSON(fiber.Map{
+		"id":         payID,
+		"payment_no": payNo,
+		"status":     "paid",
+	})
+}
+
+// CreateDeliveryRoute creates a multi-stop delivery route with transaction stops atomically.
+func (h *SupplyChainHandler) CreateDeliveryRoute(c *fiber.Ctx) error {
+	var body struct {
+		RouteDate      string  `json:"route_date"`
+		DriverID       *int64  `json:"driver_id"`
+		VehicleInfo    string  `json:"vehicle_info"`
+		Note           string  `json:"note"`
+		TransactionIDs []int64 `json:"transaction_ids"`
+	}
+	if err := c.BodyParser(&body); err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "format request tidak valid"})
+	}
+	if len(body.TransactionIDs) == 0 {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "minimal 1 transaction_id wajib diisi"})
+	}
+	routeDate := strings.TrimSpace(body.RouteDate)
+	if routeDate == "" {
+		routeDate = time.Now().Format("2006-01-02")
+	}
+
+	tx, err := h.pool.Begin(c.Context())
+	if err != nil {
+		return internalError(c, "terjadi kesalahan pada server", err)
+	}
+	defer tx.Rollback(c.Context())
+
+	userID, _ := c.Locals("user_id").(int64)
+	routeNo := fmt.Sprintf("RTE-%s-%d", strings.ReplaceAll(routeDate, "-", ""), time.Now().UnixNano()%100000)
+
+	var routeID int64
+	if err := tx.QueryRow(c.Context(), `
+		INSERT INTO delivery_routes (route_no, route_date, driver_id, vehicle_info, total_stops, note, created_by)
+		VALUES ($1, $2::date, $3, $4, $5, $6, NULLIF($7, 0))
+		RETURNING id
+	`, routeNo, routeDate, body.DriverID, body.VehicleInfo, len(body.TransactionIDs), body.Note, userID).Scan(&routeID); err != nil {
+		return internalError(c, "terjadi kesalahan pada server", err)
+	}
+
+	for idx, txID := range body.TransactionIDs {
+		if txID <= 0 {
+			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "transaction_id tidak valid"})
+		}
+		if _, err := tx.Exec(c.Context(), `
+			INSERT INTO delivery_stops (route_id, transaction_id, sequence)
+			VALUES ($1, $2, $3)
+		`, routeID, txID, idx+1); err != nil {
+			return internalError(c, "terjadi kesalahan pada server", err)
+		}
+	}
+
+	if err := tx.Commit(c.Context()); err != nil {
+		return internalError(c, "terjadi kesalahan pada server", err)
+	}
+	return c.Status(fiber.StatusCreated).JSON(fiber.Map{"id": routeID, "route_no": routeNo})
+}
+
+// UpdateDeliveryRouteStatus updates the status of a delivery route.
+func (h *SupplyChainHandler) UpdateDeliveryRouteStatus(c *fiber.Ctx) error {
+	id, err := strconv.ParseInt(c.Params("id"), 10, 64)
+	if err != nil || id <= 0 {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "invalid route id"})
+	}
+	var body struct {
+		Status string `json:"status"`
+	}
+	if err := c.BodyParser(&body); err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "format request tidak valid"})
+	}
+	status := strings.ToLower(strings.TrimSpace(body.Status))
+	switch status {
+	case "planned", "in_transit", "completed", "cancelled":
+	default:
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "status tidak valid (planned/in_transit/completed/cancelled)"})
+	}
+
+	tag, err := h.pool.Exec(c.Context(), `
+		UPDATE delivery_routes
+		SET status = $2::text,
+		    started_at = CASE WHEN $2::text = 'in_transit' AND started_at IS NULL THEN NOW() ELSE started_at END,
+		    completed_at = CASE WHEN $2::text = 'completed' AND completed_at IS NULL THEN NOW() ELSE completed_at END
+		WHERE id = $1
+	`, id, status)
+	if err != nil {
+		return internalError(c, "terjadi kesalahan pada server", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "delivery route not found"})
+	}
+	return c.JSON(fiber.Map{"status": status})
+}
+
+// UpdateDeliveryStopStatus updates a single stop's delivery status.
+func (h *SupplyChainHandler) UpdateDeliveryStopStatus(c *fiber.Ctx) error {
+	id, err := strconv.ParseInt(c.Params("id"), 10, 64)
+	if err != nil || id <= 0 {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "invalid stop id"})
+	}
+	var body struct {
+		Status string `json:"status"`
+	}
+	if err := c.BodyParser(&body); err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "format request tidak valid"})
+	}
+	status := strings.ToLower(strings.TrimSpace(body.Status))
+	switch status {
+	case "pending", "delivered", "failed", "skipped":
+	default:
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "status stop tidak valid (pending/delivered/failed/skipped)"})
+	}
+	tag, err := h.pool.Exec(c.Context(), `UPDATE delivery_stops SET status = $2 WHERE id = $1`, id, status)
+	if err != nil {
+		return internalError(c, "terjadi kesalahan pada server", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "delivery stop not found"})
+	}
+	return c.JSON(fiber.Map{"status": status})
+}
+
+// ListDeliveryStops lists all stops for a given delivery route.
+func (h *SupplyChainHandler) ListDeliveryStops(c *fiber.Ctx) error {
+	routeID, err := strconv.ParseInt(c.Params("id"), 10, 64)
+	if err != nil || routeID <= 0 {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "invalid route id"})
+	}
+	rows, err := h.pool.Query(c.Context(), `
+		SELECT ds.id, ds.route_id, ds.transaction_id, COALESCE(t.invoice_no, ''), ds.sequence, ds.status
+		FROM delivery_stops ds
+		LEFT JOIN transactions t ON t.id = ds.transaction_id
+		WHERE ds.route_id = $1
+		ORDER BY ds.sequence ASC
+	`, routeID)
+	if err != nil {
+		return internalError(c, "terjadi kesalahan pada server", err)
+	}
+	defer rows.Close()
+
+	type stop struct {
+		ID            int64  `json:"id"`
+		RouteID       int64  `json:"route_id"`
+		TransactionID int64  `json:"transaction_id"`
+		InvoiceNo     string `json:"invoice_no"`
+		Sequence      int    `json:"sequence"`
+		Status        string `json:"status"`
+	}
+	var out []stop
+	for rows.Next() {
+		var s stop
+		if rows.Scan(&s.ID, &s.RouteID, &s.TransactionID, &s.InvoiceNo, &s.Sequence, &s.Status) == nil {
+			out = append(out, s)
 		}
 	}
 	return c.JSON(fiber.Map{"data": out})
