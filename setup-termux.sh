@@ -7,31 +7,65 @@ DIM="\033[2m"
 CYAN="\033[36m"
 GREEN="\033[32m"
 YELLOW="\033[33m"
-RED="\033[31m"
 RESET="\033[0m"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+AUTO_YES=false
+for arg in "$@"; do
+    case "$arg" in
+        -y|--yes) AUTO_YES=true ;;
+    esac
+done
 
 step()    { echo -e "\n${CYAN}${BOLD}[$1]${RESET} ${BOLD}$2${RESET}"; }
 success() { echo -e "  ${GREEN}✓${RESET} $1"; }
 info()    { echo -e "  ${DIM}➜ $1${RESET}"; }
 warn()    { echo -e "  ${YELLOW}⚠${RESET} $1"; }
 
+# Helper Yes/No ringkas: cukup tekan y/n atau Enter untuk default
+ask_yn() {
+    local prompt="$1"
+    local default="${2:-Y}"
+    if [ "$AUTO_YES" = true ]; then
+        [ "$default" = "Y" ] && return 0 || return 1
+    fi
+    local hint="[Y/n]"
+    [ "$default" = "N" ] && hint="[y/N]"
+    read -rn 1 -p "$(echo -e "  ${CYAN}?${RESET} ${prompt} ${DIM}${hint}${RESET} ")" ans
+    echo ""
+    ans="${ans:-$default}"
+    [[ "$ans" =~ ^[Yy]$ ]]
+}
+
 echo -e "${CYAN}${BOLD}"
 echo "┌──────────────────────────────────────────────────┐"
-echo "│       NetPOS • Termux Auto-Setup (Android)       │"
+echo "│       NetPOS • Termux Auto-Setup (Ringkas)       │"
 echo "└──────────────────────────────────────────────────┘"
 echo -e "${RESET}"
+info "Tips: jalankan './setup-termux.sh -y' untuk otomatis Yes semua."
 
-step "1/4" "Memperbarui Termux & memasang paket dasar + PostgreSQL..."
-pkg update -y && pkg upgrade -y
+DO_UPGRADE=true
+DO_AI_OCR=true
+DO_AUTOSTART=true
+if [ "$AUTO_YES" = false ]; then
+    ask_yn "Update paket Termux?" "Y" || DO_UPGRADE=false
+    ask_yn "Pasang dukungan OCR & AI (Tesseract + ONNX)?" "Y" || DO_AI_OCR=false
+    ask_yn "Pasang autostart & langsung build kasir-api?" "Y" || DO_AUTOSTART=false
+fi
+
+step "1/4" "Menyiapkan Termux & PostgreSQL..."
+export DEBIAN_FRONTEND=noninteractive
+if [ "$DO_UPGRADE" = true ]; then
+    yes "" | pkg update -y
+    pkg upgrade -y -o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold"
+fi
 pkg install -y proot-distro git curl wget postgresql
 success "Termux, PostgreSQL & paket dasar siap."
 
-# Setup PostgreSQL native di Termux (menghindari bug ownership proot)
+# Setup PostgreSQL native di Termux
 PGDATA="$PREFIX/var/lib/postgresql"
 if [ ! -f "$PGDATA/PG_VERSION" ]; then
-    info "Menginisialisasi database PostgreSQL di Termux..."
+    info "Inisialisasi PostgreSQL..."
     mkdir -p "$PGDATA"
     initdb "$PGDATA" >/dev/null
 fi
@@ -40,62 +74,61 @@ if ! pg_ctl -D "$PGDATA" status >/dev/null 2>&1; then
 fi
 psql -d postgres -tc "SELECT 1 FROM pg_roles WHERE rolname='mac'" | grep -q 1 || psql -d postgres -c "CREATE USER mac WITH SUPERUSER PASSWORD 'mac';"
 psql -d postgres -tc "SELECT 1 FROM pg_database WHERE datname='kasir_pos'" | grep -q 1 || psql -d postgres -c "CREATE DATABASE kasir_pos OWNER mac;"
-success "PostgreSQL berjalan & database kasir_pos siap."
 
-# Otomatis jalankan migrasi SQL ke database kasir_pos
 if [ -d "$SCRIPT_DIR/migrations" ]; then
     info "Menjalankan migrasi database..."
     for f in $(ls "$SCRIPT_DIR"/migrations/*.sql 2>/dev/null | grep -v '\.down\.sql$' | sort); do
         PGPASSWORD=mac psql -U mac -d kasir_pos -q -f "$f" >/dev/null 2>&1 || true
     done
-    success "Migrasi database selesai."
+    success "Database kasir_pos & migrasi siap."
 fi
 
-step "2/4" "Memasang Ubuntu melalui proot-distro..."
+step "2/4" "Menyiapkan Ubuntu (proot-distro)..."
 if proot-distro login ubuntu -- true >/dev/null 2>&1; then
     info "Ubuntu sudah terpasang, melewati..."
 else
-    proot-distro install ubuntu || true
+    proot-distro install ubuntu
     success "Ubuntu siap."
 fi
 
-step "3/4" "Menyiapkan Go, PostgreSQL, Tesseract & ONNX di Ubuntu..."
-proot-distro login ubuntu -- bash -c '
+step "3/4" "Menyiapkan Go & runtime di Ubuntu..."
+proot-distro login ubuntu -- bash -c "
 set -e
 export DEBIAN_FRONTEND=noninteractive
+DO_AI_OCR='$DO_AI_OCR'
 
 apt-get update -y
-apt-get install -y \
-    curl wget git build-essential \
-    tesseract-ocr tesseract-ocr-ind tesseract-ocr-eng \
-    ca-certificates
+PKGS='curl wget git build-essential ca-certificates'
+if [ \"\$DO_AI_OCR\" = 'true' ]; then
+    PKGS=\"\$PKGS tesseract-ocr tesseract-ocr-ind tesseract-ocr-eng\"
+fi
+apt-get install -y -o Dpkg::Options::='--force-confdef' -o Dpkg::Options::='--force-confold' \$PKGS
 
-# Install Go 1.25 (ARM64) jika belum ada
 if ! command -v go >/dev/null 2>&1; then
-    echo "  ➜ Mengunduh Go 1.25.0 (linux-arm64)..."
+    echo '  ➜ Mengunduh Go 1.25.0 (linux-arm64)...'
     wget -q https://go.dev/dl/go1.25.0.linux-arm64.tar.gz -O /tmp/go.tar.gz
     rm -rf /usr/local/go
     tar -C /usr/local -xzf /tmp/go.tar.gz
     rm -f /tmp/go.tar.gz
-    echo "export PATH=\$PATH:/usr/local/go/bin" >> /root/.bashrc
+    grep -q '/usr/local/go/bin' /root/.bashrc || echo 'export PATH=\$PATH:/usr/local/go/bin' >> /root/.bashrc
 fi
-export PATH=$PATH:/usr/local/go/bin
+export PATH=\$PATH:/usr/local/go/bin
 
-# Install ONNX Runtime shared library (ARM64) untuk onnxruntime_go
-ORT_VERSION="1.32.0"
-if [ ! -f /usr/local/lib/libonnxruntime.so ] || [ "$(cat /usr/local/lib/.ort_version 2>/dev/null)" != "$ORT_VERSION" ]; then
-    echo "  ➜ Mengunduh ONNX Runtime $ORT_VERSION (linux-aarch64)..."
-    wget -q "https://github.com/microsoft/onnxruntime/releases/download/v${ORT_VERSION}/onnxruntime-linux-aarch64-${ORT_VERSION}.tgz" -O /tmp/ort.tgz
-    tar -xzf /tmp/ort.tgz -C /tmp
-    cp /tmp/onnxruntime-linux-aarch64-${ORT_VERSION}/lib/libonnxruntime.so* /usr/local/lib/
-    echo "$ORT_VERSION" > /usr/local/lib/.ort_version
-    rm -rf /tmp/ort.tgz /tmp/onnxruntime-linux-aarch64-${ORT_VERSION}
+if [ \"\$DO_AI_OCR\" = 'true' ]; then
+    ORT_VERSION='1.32.0'
+    if [ ! -f /usr/local/lib/libonnxruntime.so ] || [ \"\$(cat /usr/local/lib/.ort_version 2>/dev/null)\" != \"\$ORT_VERSION\" ]; then
+        echo \"  ➜ Mengunduh ONNX Runtime \$ORT_VERSION (linux-aarch64)...\"
+        wget -q \"https://github.com/microsoft/onnxruntime/releases/download/v\${ORT_VERSION}/onnxruntime-linux-aarch64-\${ORT_VERSION}.tgz\" -O /tmp/ort.tgz
+        tar -xzf /tmp/ort.tgz -C /tmp
+        cp /tmp/onnxruntime-linux-aarch64-\${ORT_VERSION}/lib/libonnxruntime.so* /usr/local/lib/
+        echo \"\$ORT_VERSION\" > /usr/local/lib/.ort_version
+        rm -rf /tmp/ort.tgz /tmp/onnxruntime-linux-aarch64-\${ORT_VERSION}
+    fi
+    ln -sf /usr/local/lib/libonnxruntime.so /usr/local/lib/onnxruntime.so
+    ldconfig
 fi
-ln -sf /usr/local/lib/libonnxruntime.so /usr/local/lib/onnxruntime.so
-ldconfig
-
-'
-success "Environment Ubuntu (Go, Tesseract, ONNX) siap."
+"
+success "Environment Ubuntu siap."
 
 # Otomatis siapkan .env & DATABASE_URL
 ENV_FILE="$SCRIPT_DIR/.env"
@@ -103,7 +136,6 @@ ENV_EXAMPLE="$SCRIPT_DIR/.env.example"
 DB_URL="postgres://mac:mac@localhost:5432/kasir_pos?sslmode=disable"
 if [ ! -f "$ENV_FILE" ] && [ -f "$ENV_EXAMPLE" ]; then
     cp "$ENV_EXAMPLE" "$ENV_FILE"
-    info "Menyalin .env.example menjadi .env"
 fi
 if [ -f "$ENV_FILE" ]; then
     if grep -q "^DATABASE_URL=" "$ENV_FILE"; then
@@ -111,19 +143,20 @@ if [ -f "$ENV_FILE" ]; then
     else
         echo "DATABASE_URL=$DB_URL" >> "$ENV_FILE"
     fi
-    success "DATABASE_URL di .env otomatis disesuaikan."
+    success ".env otomatis dikonfigurasi."
 fi
 
-step "4/4" "Menjalankan setup-autostart.sh..."
+step "4/4" "Autostart & Build..."
 AUTOSTART_SCRIPT="$SCRIPT_DIR/setup-autostart.sh"
-if [ -f "$AUTOSTART_SCRIPT" ]; then
+if [ "$DO_AUTOSTART" = true ] && [ -f "$AUTOSTART_SCRIPT" ]; then
     chmod +x "$AUTOSTART_SCRIPT"
     "$AUTOSTART_SCRIPT"
-    success "setup-autostart.sh selesai dijalankan."
-    info "Menjalankan build awal binary kasir-api..."
-    kasir-build || warn "Build awal dilewati, bisa dijalankan nanti lewat menu 'kasir'."
+    success "Autostart siap."
+    if command -v kasir-build >/dev/null 2>&1; then
+        kasir-build || warn "Build awal dilewati, jalankan 'kasir' nanti."
+    fi
 else
-    warn "File $AUTOSTART_SCRIPT tidak ditemukan, melewati autostart."
+    info "Autostart & build dilewati sesuai pilihan."
 fi
 
 echo -e "\n${GREEN}${BOLD}"
@@ -131,5 +164,4 @@ echo "┌───────────────────────�
 echo "│            ✓ SETUP TERMUX SELESAI!               │"
 echo "└──────────────────────────────────────────────────┘"
 echo -e "${RESET}"
-echo -e "  ${BOLD}Ketik ${CYAN}kasir${RESET}${BOLD} untuk membuka Menu Utama.${RESET}"
-echo -e "  ${DIM}(Atau langsung jalankan: kasir-up)${RESET}\n"
+echo -e "  ${BOLD}Ketik ${CYAN}kasir${RESET}${BOLD} untuk Menu Utama, atau ${CYAN}kasir-up${RESET}${BOLD} untuk langsung jalan.${RESET}\n"
